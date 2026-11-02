@@ -252,7 +252,10 @@ def test_jumlah_item_tidak_cocok_menandai_setiap_harga_item():
 # Konsiderans kontrak: "Berita Acara Klarifikasi dan Negosiasi Harga <pekerjaan> tanggal 24
 # Januari 2025". Kasus nyata: Tanggal Negosiasi kosong karena nama pekerjaan memisahkan kata
 # "Negosiasi" dari "tanggal", sementara LLM menaruh tanggal yang sama di Nomor Dokumen.
-from app.extractors.reconcile import rapikan_dokumen_pendukung  # noqa: E402
+from app.extractors.reconcile import (  # noqa: E402
+    rapikan_dokumen_pendukung,
+    saring_syarat_lampiran_bast,
+)
 
 
 def _kontrak_dengan_pendukung(pendukung, **lain):
@@ -334,6 +337,76 @@ def test_syarat_lampiran_kosong_setelah_dibersihkan_menjadi_none():
     )
     rapikan_dokumen_pendukung(kontrak)
     assert kontrak.syarat_lampiran_bast is None
+
+
+def _syarat_tersaring(daftar):
+    kontrak = _kontrak_dengan_pendukung([], **{"Syarat Lampiran Wajib BAST": daftar})
+    saring_syarat_lampiran_bast(kontrak)
+    return kontrak.syarat_lampiran_bast
+
+
+def test_lampiran_surat_tagihan_bukan_lampiran_bast():
+    """Kasus nyata: LLM menyalin syarat surat tagihan dari pasal Cara Pembayaran karena daftar
+    itu memuat kata BAST. Checklist BAST lalu meminta kuitansi dan faktur."""
+    tagihan = [
+        "Surat Permohonan Bayar",
+        "Kwitansi",
+        "Faktur/ Invoice",
+        "Faktur Pajak",
+        "Copy Nota Pesanan ini (termasuk Amendemen apabila ada)",
+        "Asli BERITA ACARA SERAH TERIMA (BAST)",
+    ]
+    assert _syarat_tersaring(tagihan) is None
+
+
+def test_bast_itu_sendiri_bukan_lampiran_bast():
+    """Checklist yang meminta BAST sebagai lampiran BAST tidak pernah bisa lengkap."""
+    assert (
+        _syarat_tersaring(
+            [
+                "Asli Berita Acara Serah Terima (BAST) untuk pembayaran bulan pertama",
+                "Salinan (copy) BAST untuk pembayaran bulan selanjutnya",
+            ]
+        )
+        is None
+    )
+    assert _syarat_tersaring(["BAST"]) is None
+
+
+def test_berita_acara_lain_tetap_menjadi_lampiran_bast():
+    """Nota pesanan menyebut BAST beserta penandatangannya, lalu BAUT dan BARD. Yang pertama
+    BAST itu sendiri; BAUT dan BARD lampiran yang sesungguhnya dicari."""
+    baut = "Berita Acara Uji Terima (BAUT) dan Berita Acara Rekonsiliasi Delivery (BARD)"
+    gabungan = "Berita Acara Uji dan Serah Terima Pekerjaan (BAUT & BAST)"
+    daftar = [
+        "Berita Acara Serah Terima (BAST) dari pihak PT Pemesan dan dari pihak PT Contoh Jaya",
+        baut,
+        gabungan,
+    ]
+    assert _syarat_tersaring(daftar) == [baut, gabungan]
+
+
+def test_surat_konsiderans_yang_ditulis_ulang_tetap_dibuang():
+    """Penyaring di rapikan_dokumen_pendukung hanya membuang yang sama persis dengan Dokumen
+    Pendukung; versi yang ditulis ulang LLM lolos (kasus nyata: kontrak lisensi)."""
+    daftar = [
+        "Surat Nomor: 01/ABC/2026 tanggal 19 Juni 2026, perihal Permintaan Proposal Contoh",
+        "Berita Acara Negosiasi Harga Tanggal 11 Agustus 2026",
+    ]
+    assert _syarat_tersaring(daftar) is None
+
+
+def test_lampiran_yang_tidak_dikenali_dibiarkan_untuk_pm():
+    daftar = ["Laporan pekerjaan bulanan", "Surat Jalan Nomor 12/SJ/2026", "Dokumentasi foto"]
+    assert _syarat_tersaring(daftar) == daftar
+
+
+def test_penyaring_lampiran_bast_terpasang_di_ekstraksi_kontrak():
+    import inspect
+
+    assert "saring_syarat_lampiran_bast(extracted)" in inspect.getsource(
+        OllamaExtractor.extract_contract
+    )
 
 
 # Salinan contoh prompt. Kasus nyata (SPH BUT ke yayasan): Tujuan Surat terisi "Kepala Bagian

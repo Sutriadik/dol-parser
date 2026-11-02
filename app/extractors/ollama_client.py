@@ -64,6 +64,7 @@ from app.extractors.reconcile import (  # noqa: F401
     reconcile_bast_items,
     reconcile_items,
     sanitize_sph_totals,
+    saring_syarat_lampiran_bast,
 )
 from app.logger import logger
 from app.parsers.table_extractor import (
@@ -748,6 +749,7 @@ class OllamaExtractor:
         )
         lengkapi_keterangan_ppn(extracted, markdown_text, "persentase_ppn")
         rapikan_dokumen_pendukung(extracted)
+        saring_syarat_lampiran_bast(extracted)
 
         self._reconcile_parties(extracted, markdown_text, penerima_surat_pihak_kedua=True)
 

@@ -373,6 +373,65 @@ def rapikan_dokumen_pendukung(ext: BaseModel) -> None:
             return
 
 
+# Isi Syarat Lampiran Wajib BAST yang terbukti salah tempat di hasil nyata (2 Nov 2026), dan
+# merusak checklist gabungan di dol-bast-compiler:
+# - lampiran SURAT TAGIHAN dari pasal Cara Pembayaran (kuitansi, faktur, salinan kontrak):
+#   LLM menyalinnya karena daftar itu memuat kata "BAST";
+# - BAST itu sendiri: checklist yang meminta BAST sebagai lampiran BAST tidak pernah lengkap;
+# - surat konsiderans yang ditulis ulang LLM, jadi lolos dari pencocokan persis di atas.
+# Berita acara lain (BAUT, BARD, BAPP, ...) selalu disimpan walau ikut menyebut serah terima:
+# itulah lampiran yang sesungguhnya dicari.
+_BA_LAIN = re.compile(
+    r"\bba(?:ut|rd|pl|pp|pb)\b|\buji\b|rekonsiliasi|performansi|pemeriksaan|penyelesaian"
+    r"|penerimaan\s+barang",
+    re.I,
+)
+_KONSIDERANS = re.compile(
+    r"^surat\b.*\bnomor\b.*\bperihal\b|\bnegosiasi\b|\bklarifikasi\b|rapat\s+penjelasan", re.I
+)
+_SURAT_TAGIHAN = re.compile(
+    r"permohonan\s+(?:bayar|pembayaran)|\bk[uw]itansi\b|\bfaktur\b|\binvoice\b|surat\s+tagihan"
+    r"|\b(?:salinan|copy|fotokopi)\b.*\b(?:kontrak|nota\s+pesanan|surat\s+pesanan|spk"
+    r"|amandemen|amendemen)\b",
+    re.I,
+)
+_BAST_SENDIRI = re.compile(r"\bbast\b|serah\s+terima", re.I)
+
+
+def _bukan_lampiran_bast(teks: str) -> str | None:
+    """Alasan sebuah isian bukan lampiran BAST, atau None bila tetap disimpan."""
+    if _BA_LAIN.search(teks):
+        return None
+    if _KONSIDERANS.search(teks):
+        return "surat konsiderans"
+    if _SURAT_TAGIHAN.search(teks):
+        return "lampiran surat tagihan"
+    if _BAST_SENDIRI.search(teks):
+        return "BAST itu sendiri"
+    return None
+
+
+def saring_syarat_lampiran_bast(ext: BaseModel) -> None:
+    """
+    Buang isian Syarat Lampiran Wajib BAST yang bukan lampiran BAST. Hanya membuang, tidak
+    pernah menambah: isian yang tidak dikenali dibiarkan untuk diputuskan PM.
+
+    Syarat surat tagihan tempatnya Ketentuan Pembayaran, tapi isinya di sana belum tentu
+    lengkap (2 Nov 2026: di dua dari tiga kontrak yang dicek, kuitansi dan faktur tidak
+    tertangkap). Daftar lampiran tagihan untuk RPA adalah pekerjaan terpisah.
+    """
+    if not ext.syarat_lampiran_bast:
+        return
+    sisa = []
+    for syarat in ext.syarat_lampiran_bast:
+        alasan = _bukan_lampiran_bast(syarat)
+        if alasan:
+            logger.info(f"Syarat Lampiran Wajib BAST dibuang ({alasan}): {syarat[:80]}")
+        else:
+            sisa.append(syarat)
+    ext.syarat_lampiran_bast = sisa or None
+
+
 def buang_salinan_contoh(ext: BaseModel, markdown_text: str, teks_prompt: str) -> list[str]:
     """
     Kosongkan field opsional yang isinya frasa dari CONTOH di prompt dan tidak ada di dokumen.
