@@ -93,6 +93,31 @@ def _ketentuan_pembayaran(teks: str) -> dict[str, Any]:
     }
 
 
+# Jenis = topik klausul, bukan keputusan boleh/tidak: isinya tetap dibaca PM. Klausul yang
+# melarang serah terima sebagian tetap syarat_serah_terima, supaya "boleh_parsial" tidak
+# pernah berlawanan dengan isinya. "sebagian" saja tidak cukup: Nota Pesanan menulis "Pejabat
+# yang ... melaksanakan sebagian atau secara keseluruhan fungsi-fungsi delivery".
+_PARSIAL = re.compile(
+    r"\bparsial\b|\bbertahap\b|\bper\s*tahap(?:an)?\b|\bsebagian\s+(?:dari\s+)?(?:hasil\s+)?"
+    r"pekerjaan\b|serah\s*terima(?:kan)?\s+(?:secara\s+)?sebagian",
+    re.IGNORECASE,
+)
+_LARANGAN = re.compile(r"\btidak\s+(?:dapat|boleh|diperkenankan|diizinkan)\b", re.IGNORECASE)
+
+# Baris serah terima mulai dari nomor ini. (contract_id, line_no) unik di seluruh Syarat
+# Kontrak, dan foto bukti Network menunjuk baris lampiran lewat Id-nya. Dengan nomor yang
+# menyambung lampiran, proses ulang yang mengubah jumlah lampiran akan menimpa baris lampiran
+# menjadi syarat serah terima tanpa suara; dengan rentang sendiri, baris lampiran yang hilang
+# dihapus dan ditolak bila masih dirujuk foto (nocodb_push._guard_not_referenced).
+LINE_NO_SERAH_TERIMA = 101
+
+
+def _jenis_syarat_serah_terima(teks: str) -> str:
+    if _PARSIAL.search(teks) and not _LARANGAN.search(teks):
+        return "boleh_parsial"
+    return "syarat_serah_terima"
+
+
 def _jangka_waktu(teks: str | None):
     if not teks:
         return None, None
@@ -213,6 +238,27 @@ def map_contract(
                 "line_no": i + 1,
                 "requirement_type": "lampiran_wajib",
                 "requirement_text": teks,
+                "evidence_page": ev.get("page"),
+                "evidence_quote": txt(ev.get("evidence_text")),
+            }
+        )
+
+    # Syarat serah terima dan boleh parsial: satu baris per ayat/butir berisi teks, pasal, dan
+    # kutipan (briefing hlm. 11). Hanya disimpan; urutan BAUT -> BAST atau tenggat pemeriksaan
+    # tidak ditafsirkan menjadi aturan. Generator dan checklist BAST hanya membaca lampiran_wajib.
+    serah_mentah = data.get("Syarat Serah Terima") or []
+    for j, klausul in enumerate(serah_mentah if isinstance(serah_mentah, list) else []):
+        teks = txt(klausul.get("Isi Klausul")) if isinstance(klausul, dict) else None
+        if not teks:
+            continue
+        ev = evidence_for(result, f"Syarat Serah Terima[{j}].Isi Klausul") or {}
+        requirements.append(
+            {
+                "_contract_ref": doc_key,
+                "line_no": LINE_NO_SERAH_TERIMA + j,
+                "requirement_type": _jenis_syarat_serah_terima(teks),
+                "requirement_text": teks,
+                "clause_ref": txt(klausul.get("Nomor Pasal")),
                 "evidence_page": ev.get("page"),
                 "evidence_quote": txt(ev.get("evidence_text")),
             }

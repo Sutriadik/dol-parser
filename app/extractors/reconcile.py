@@ -27,6 +27,7 @@ from app.parsers.table_extractor import (
     gabung_sel_gabungan,
 )
 from app.schemas.bast import BASTItemDetail
+from app.schemas.contract import KlausulSerahTerimaDetail
 from app.schemas.sph import SPHExtractionSchema
 
 SUMMARY_ROW = re.compile(
@@ -430,6 +431,97 @@ def saring_syarat_lampiran_bast(ext: BaseModel) -> None:
         else:
             sisa.append(syarat)
     ext.syarat_lampiran_bast = sisa or None
+
+
+# Syarat Serah Terima. Kasus nyata (2 Nov 2026, 4 kontrak): Qwen 7B hanya mengeluarkan SATU
+# elemen walau pasalnya beberapa ayat, jadi BAUT dan BARD di pasal pemeriksaan kontrak layanan
+# dan butir penandatangan BAUT di NOPES tetap tidak terekstrak. Prompt yang meminta "semua
+# ayat" tidak menolong: tetap satu elemen, dan di dua dokumen isinya malah tinggal judul butir.
+_BA_UJI = re.compile(
+    r"\bba(?:ut|rd|pp|pl|pb)\b|\bba\s+rekon|berita\s+acara\s+(?:uji|rekonsiliasi|pemeriksaan"
+    r"|penerimaan|penyelesaian)",
+    re.I,
+)
+_PARSIAL_SERAH = re.compile(r"\bparsial\b|\bbertahap\b", re.I)
+_SERAH = re.compile(r"serah\s*terima|penyerahan", re.I)
+_TOPIK_SERAH = re.compile(
+    r"serah\s*terima|penyerahan|berita\s+acara|\bba(?:st|ut|rd|pp|pl|pb)\b|pemeriksaan"
+    r"|uji\s+terima|penerimaan|\bparsial\b|\bbertahap\b",
+    re.I,
+)
+# Syarat pembayaran tempatnya Ketentuan Pembayaran. Kasus nyata: "Pembayaran akan dilakukan
+# setelah pekerjaan selesai dibuktikan dengan BERITA ACARA SERAH TERIMA".
+_TAGIHAN = re.compile(r"pembayaran|penagihan|ditagihkan|tagihan|invoice|k[uw]itansi|faktur", re.I)
+_PASAL = re.compile(r"^#+\s*pasal\s+(\d+)\b", re.I)
+_JUDUL_SERAH = re.compile(r"pemeriksaan|penerimaan|serah\s*terima|uji\s*terima", re.I)
+_AYAT = re.compile(r"^\((\d+)\)")
+
+
+def _kata(teks: str) -> set[str]:
+    return set(re.findall(r"\w+", teks.lower()))
+
+
+def _ba_disebut(teks: str) -> set[str]:
+    return {m.group(0).lower() for m in _BA_UJI.finditer(teks)}
+
+
+def _blok_serah_terima(markdown_text: str) -> list[tuple[str | None, str]]:
+    """
+    (pasal, teks) tiap baris yang menyebut berita acara pemeriksaan/uji selain BAST, atau
+    serah terima parsial, dan bukan syarat tagihan. Teks disalin apa adanya. Pasal hanya diisi
+    bila tertulis di judul "Pasal N" di atasnya; nomor butir Nota Pesanan tidak ditebak karena
+    tata letak OCR bisa memindahkan butir ke bawah nomor lain.
+
+    Di luar pasal (Nota Pesanan, daftar penandatangan) semua baris diperiksa; di dalam pasal
+    hanya pasal yang judulnya pemeriksaan/penerimaan/serah terima. Kasus nyata: kontrak
+    pengadaan lisensi menyebut BAPP di Definisi, Jangka Waktu, dan Kewajiban Mitra.
+    """
+    hasil, pasal, diperiksa = [], None, True
+    for baris in markdown_text.splitlines():
+        s = baris.strip()
+        if s.startswith("#"):
+            m = _PASAL.match(s)
+            pasal = m.group(1) if m else None
+            diperiksa = not m or bool(_JUDUL_SERAH.search(s))
+            continue
+        if not diperiksa or not s or s.startswith(("|", "<!--")):
+            continue
+        teks = re.sub(r"^[-*]\s+", "", s)
+        parsial = _PARSIAL_SERAH.search(teks) and _SERAH.search(teks)
+        if not (_BA_UJI.search(teks) or parsial) or _TAGIHAN.search(teks):
+            continue
+        ayat = _AYAT.match(teks)
+        rujukan = f"Pasal {pasal} ayat ({ayat.group(1)})" if pasal and ayat else None
+        hasil.append((rujukan or (f"Pasal {pasal}" if pasal else None), teks))
+    return hasil
+
+
+def rapikan_syarat_serah_terima(ext: BaseModel, markdown_text: str) -> None:
+    """
+    Saring keluaran LLM, lalu lengkapi dari teks dokumen. Membuang klausul yang tidak
+    menyinggung serah terima (kasus nyata: "Berdasarkan ketentuan sebagai berikut :") atau
+    yang berupa syarat tagihan. Menambah baris dari _blok_serah_terima yang belum dimuat LLM.
+
+    "Sudah dimuat" = berita acara yang disebut baris itu juga disebut klausul LLM, DAN
+    hampir semua katanya ada di klausul itu. Kemiripan kata saja tidak cukup: butir BAST dan
+    butir BAUT di Nota Pesanan memakai kalimat penandatangan yang hampir sama.
+    """
+    klausul = []
+    for k in ext.syarat_serah_terima or []:
+        if not _TOPIK_SERAH.search(k.isi_klausul) or _TAGIHAN.search(k.isi_klausul):
+            logger.info(f"Syarat Serah Terima dibuang: {k.isi_klausul[:80]}")
+            continue
+        klausul.append(k)
+    for rujukan, teks in _blok_serah_terima(markdown_text):
+        kata, ba = _kata(teks), _ba_disebut(teks)
+        if any(
+            ba <= _ba_disebut(k.isi_klausul) and len(kata & _kata(k.isi_klausul)) >= 0.9 * len(kata)
+            for k in klausul
+        ):
+            continue
+        logger.info(f"Syarat Serah Terima dilengkapi dari teks: {teks[:80]}")
+        klausul.append(KlausulSerahTerimaDetail(nomor_pasal=rujukan, isi_klausul=teks))
+    ext.syarat_serah_terima = klausul or None
 
 
 def buang_salinan_contoh(ext: BaseModel, markdown_text: str, teks_prompt: str) -> list[str]:
