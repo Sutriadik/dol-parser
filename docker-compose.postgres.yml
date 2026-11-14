@@ -1,0 +1,48 @@
+# Lapisan tambahan: NocoDB di atas PostgreSQL sebagai SUMBER DATA EKSTERNAL (keputusan 4a).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d postgres nocodb
+#   docker compose -f docker-compose.postgres.yml exec -T postgres \
+#       psql -U dol -d dol < ../dol-schema/generated/schema.sql
+#
+# Kenapa PostgreSQL: tabel yang dibuat lewat API NocoDB tidak punya UNIQUE, CHECK, FK, maupun
+# VIEW. Jaminan "nilai hilir hanya dari keputusan PM" (view nilai_terverifikasi) dan gerbang
+# BAST (view kesiapan_bast) hanya ada bila tabel dibuat dari schema.sql. Langkah lengkap:
+# docs/SETUP_POSTGRES.md.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dol
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dol-ubah-saya}
+      POSTGRES_DB: dol
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dol -d dol"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  nocodb:
+    image: nocodb/nocodb:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      # Metadata NocoDB sendiri (base, view, pengguna) disimpan di database TERPISAH dari
+      # data DOL, supaya schema.sql bisa dimuat ulang tanpa merusak NocoDB.
+      NC_DB: "pg://postgres:5432?u=dol&p=${POSTGRES_PASSWORD:-dol-ubah-saya}&d=nocodb_meta"
+      NC_PUBLIC_URL: ${NOCODB_PUBLIC_URL:-http://localhost:8080}
+    volumes:
+      - nc-data:/usr/app/data
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  nc-data:

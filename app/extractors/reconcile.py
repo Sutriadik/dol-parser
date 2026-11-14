@@ -101,6 +101,20 @@ def reconcile_items(
                 f"Jumlah item tabel tidak cocok subtotal/total; memakai {len(table_items)} item "
                 f"({alasan}) yang jumlahnya sama dengan nominal tertulis di dokumen"
             )
+    elif acuan_tertulis and table_groups and len(table_groups) > 1:
+        # 3) Gabungan semua tabel cocok, tetapi hanya karena tabel lain tidak berharga: SPH
+        #    sering mengutip ulang lampiran permintaan proposal pelanggan (kolom harga kosong)
+        #    di halaman belakang. Bila SATU tabel saja sudah cocok dengan nominal tertulis dan
+        #    sisanya tidak menambah nilai, baris sisanya adalah salinan tanpa harga, bukan item
+        #    baru (kasus nyata: SPH lisensi 5 item terbaca 9). Tabel bersambung lintas halaman
+        #    aman: potongannya tidak cocok sendiri-sendiri.
+        tunggal = [g for g in table_groups if g and cocok_tertulis(jumlah(g))]
+        if len(tunggal) == 1 and len(tunggal[0]) < len(table_items):
+            table_items = tunggal[0]
+            logger.info(
+                f"Tabel lain tidak berharga; memakai {len(table_items)} item dari satu tabel "
+                "yang jumlahnya sama dengan nominal tertulis di dokumen"
+            )
 
     table_ok = matches_reference(jumlah(table_items))
     llm_ok = matches_reference(sum(float(getattr(i, total_attr) or 0) for i in llm_items))

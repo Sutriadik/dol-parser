@@ -1,7 +1,7 @@
 # Menyiapkan NocoDB & mengirim hasil parser
 
 Satu pertanyaan: **apa yang harus disiapkan supaya hasil parser masuk NocoDB dan bisa
-dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.10.5`);
+dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.11.1`; untuk PostgreSQL lihat `SETUP_POSTGRES.md`);
 jangan membuat tabel dengan tangan.
 
 Semua perintah dijalankan dari folder `dol-parser/`, setelah memuat `.env`:
@@ -26,11 +26,15 @@ Hanya tabel yang **berlaku**. Judul tabel & kolom berbahasa Indonesia:
 | Ketentuan Pembayaran | `contract_payment_term` | sistem |
 | SPH Vendor | `sph` | sistem |
 | Rincian SPH | `sph_item` | sistem |
+| Permintaan Pengadaan, BoQ Permintaan, SPPH, Negosiasi | `procurement_request`, `procurement_item`, `spph`, `negotiation` | n8n (RPA) |
+| Alokasi Kontrak Permintaan | `contract_procurement_allocation` | **PM saja** |
+| Kunjungan Lapangan, Unit Evidence, Berkas Evidence | `site_visit`, `evidence_unit`, `evidence_file` | n8n dari ODK (Network) |
+| Aturan Evidence | `evidence_rule` | **Network Engineer saja** |
 | Hasil Ekstraksi | `extracted_field` | sistem |
 | **Keputusan PM** | `field_review` | **PM saja** |
 
-Tidak dibuat: tabel BAST dan Foto Evidence (masih **usulan**, menunggu workshop) dan
-Riwayat Pemrosesan (hanya PostgreSQL). Kolom per tabel: `../dol-schema/generated/KAMUS_DATA.md`.
+Tidak dibuat: tabel BAST (masih **usulan**, menunggu workshop dengan RPA) dan Riwayat
+Pemrosesan (hanya PostgreSQL). Kontrak data ODK: `KONTRAK_ODK_NOCODB.md`. Kolom per tabel: `../dol-schema/generated/KAMUS_DATA.md`.
 
 ---
 

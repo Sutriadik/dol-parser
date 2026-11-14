@@ -252,6 +252,38 @@ def alasan_per_field(validation: dict[str, Any] | None) -> dict[str, str]:
     return {f: "\n".join(dict.fromkeys(pesan)) for f, pesan in alasan.items()}
 
 
+def alasan_bawaan(ev: dict[str, Any], status_skema: str) -> str | None:
+    """
+    Alasan Status bila tidak ada pesan validasi yang menyebut field ini.
+
+    Antrean PM menampilkan `perlu_dicek`, `tidak_ada_di_dokumen`, dan `bertentangan`; dulu
+    40 dari 121 field SPH masuk antrean tanpa alasan sama sekali, karena alasan hanya datang
+    dari aturan validasi, padahal kebanyakan status ditentukan oleh bukti (skor kecocokan).
+    Field berbukti kuat/cukup tidak diberi alasan: kolomnya sengaja kosong supaya yang terisi
+    hanya yang perlu dibaca PM.
+    """
+    issues = [str(i) for i in ev.get("issues") or []]
+    if status_skema == "tidak_ada_di_dokumen":
+        return "Nilai terisi tetapi tidak ditemukan di teks dokumen; kemungkinan karangan model."
+    if status_skema == "kosong":
+        return "Model tidak menemukan nilainya di dokumen."
+    if status_skema == "bertentangan":
+        return "Melanggar aturan konsistensi: " + ", ".join(issues) if issues else None
+    if status_skema != "perlu_dicek":
+        return None
+    if "ocr_kedua_berbeda" in issues:
+        return "Bacaan OCR kedua berbeda dari nilai ini."
+    if isinstance(ev.get("value"), bool):
+        return "Nilai ya/tidak tidak bisa dicocokkan ke teks; periksa pasalnya."
+    skor = ev.get("evidence_score")
+    jenis = ev.get("match_type")
+    if skor is not None and jenis:
+        return f"Kecocokan dengan teks hanya {float(skor):.2f} ({jenis}); periksa halamannya."
+    if issues:
+        return "Peringatan validasi: " + ", ".join(issues)
+    return "Bukti lemah; periksa halamannya."
+
+
 def extracted_field_rows(result: dict[str, Any], doc_key: str) -> list[dict[str, Any]]:
     """Satu baris per field hasil ekstraksi, nama field persis seperti di skema ekstraksi."""
     alasan = alasan_per_field(result.get("validation"))
@@ -260,6 +292,7 @@ def extracted_field_rows(result: dict[str, Any], doc_key: str) -> list[dict[str,
         if not isinstance(ev, dict) or not ev.get("field") or not disimpan(str(ev["field"])):
             continue
         status = str(ev.get("status") or "MISSING").upper()
+        status_skema = STATUS_KE_SKEMA.get(status, "perlu_dicek")
         rows.append(
             {
                 "_document_ref": doc_key,
@@ -271,8 +304,8 @@ def extracted_field_rows(result: dict[str, Any], doc_key: str) -> list[dict[str,
                 # Skor gabungan dari app/evidence/locator.py. Untuk mengurutkan antrean PM;
                 # tidak menentukan Status Bukti.
                 "confidence": ev.get("confidence"),
-                "system_status": STATUS_KE_SKEMA.get(status, "perlu_dicek"),
-                "status_reason": alasan.get(str(ev["field"])),
+                "system_status": status_skema,
+                "status_reason": alasan.get(str(ev["field"])) or alasan_bawaan(ev, status_skema),
             }
         )
     return rows

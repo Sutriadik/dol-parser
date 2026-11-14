@@ -134,16 +134,16 @@ def test_harga_format_inggris_dari_vendor_terbaca():
 # Lihat penjelasan NASIB_KONTRAK di test_companion_contract.py.
 NASIB_SPH = {
     "Vendor.Nama Vendor": "kolom",
-    "Vendor.Alamat Vendor": "hasil_ekstraksi",
-    "Vendor.Kontak / Email": "hasil_ekstraksi",
+    "Vendor.Alamat Vendor": "kolom",  # 2026.11.1 (workshop 5c)
+    "Vendor.Kontak / Email": "kolom",
     "Vendor.NPWP": "tidak_disimpan",  # FIELD_TIDAK_DISIMPAN
     "Tujuan Surat / Klien": "kolom",
     "Nomor SPH": "kolom",
     "Tanggal SPH": "kolom",
     "Perihal / Nama Pekerjaan": "kolom",
-    # Belum punya kolom di SPH Vendor (usulan WORKSHOP_SKEMA 5b); n8n bisa membacanya dari
-    # Hasil Ekstraksi untuk menautkan SPH ke SPPH-nya.
-    "Nomor Surat Permintaan Dirujuk": "hasil_ekstraksi",
+    # 2026.11.1 (workshop 5b): Nomor SPPH Dirujuk jadi kolom; n8n membandingkannya dengan
+    # SPPH yang ditautkan dari thread email -- beda = tanda untuk PM.
+    "Nomor Surat Permintaan Dirujuk": "kolom",
     "Tanggal Surat Permintaan Dirujuk": "hasil_ekstraksi",
     "Masa Berlaku Penawaran": "kolom",
     "Berlaku Sampai Tanggal": "hasil_ekstraksi",
@@ -184,3 +184,13 @@ def test_setiap_field_sph_punya_nasib_tercatat():
     dasar = {"Vendor": {}, "Daftar Penawaran Harga": [{"Nama Barang/Jasa": "Barang dasar"}]}
     sebenarnya = nasib_sebenarnya(SPHExtractionSchema, map_sph, dasar, "sph")
     _bandingkan_nasib(sebenarnya, NASIB_SPH)
+
+
+def test_sph_terbitan_but_ditandai_keluar_ke_pelanggan():
+    """Workshop 5a: tanpa arah, SPH BUT sendiri ikut masuk tabel banding harga vendor."""
+    from app.companion.sph_mapper import arah_sph
+
+    assert arah_sph("PT. BHAKTI UNGGUL TEKNOVASI") == "keluar_ke_pelanggan"
+    assert arah_sph("PT Bhakti Unggul Teknovasi") == "keluar_ke_pelanggan"
+    assert arah_sph("PT Vendor Contoh Abadi") == "masuk_dari_vendor"
+    assert arah_sph(None) is None and arah_sph("") is None

@@ -30,6 +30,19 @@ from app.companion.common import (
 )
 from dol_schema import SCHEMA_VERSION
 
+# Nama BUT seperti tertulis di kop surat, dilipat (huruf kecil, tanpa tanda baca). SPH yang
+# penerbitnya BUT adalah penawaran KELUAR ke pelanggan, bukan bahan banding harga vendor:
+# 2 dari 3 SPH di golden set adalah SPH terbitan BUT (workshop 5a). Kalau ragu, kosong: n8n
+# yang tahu dari thread SPPH boleh menimpa.
+_NAMA_BUT = ("bhakti unggul teknovasi", "pt but")
+
+
+def arah_sph(vendor_name: str | None) -> str | None:
+    lipat = " ".join((vendor_name or "").lower().replace(".", " ").replace(",", " ").split())
+    if not lipat:
+        return None
+    return "keluar_ke_pelanggan" if any(n in lipat for n in _NAMA_BUT) else "masuk_dari_vendor"
+
 
 def map_sph(
     result: dict[str, Any], pdf_path: Path | None = None
@@ -48,6 +61,10 @@ def map_sph(
         "project_name": txt(data.get("Perihal / Nama Pekerjaan")),
         "client_name": txt(data.get("Tujuan Surat / Klien")),
         "vendor_name": txt(vendor.get("Nama Vendor")),
+        "vendor_address_text": txt(vendor.get("Alamat Vendor")),
+        "vendor_contact_text": txt(vendor.get("Kontak / Email")),
+        "direction": arah_sph(txt(vendor.get("Nama Vendor"))),
+        "spph_number_ref_text": txt(data.get("Nomor Surat Permintaan Dirujuk")),
         "subtotal_value": num(data.get("Subtotal")),
         "vat_percentage": txt(data.get("Persentase PPN")),
         "vat_value": num(data.get("Nilai PPN")),

@@ -155,6 +155,35 @@ def test_karakter_tertukar_ocr_ketemu_tapi_skornya_lebih_rendah():
     assert skor_persis > skor, "match persis harus menang atas match toleran"
 
 
+def test_npwp_16_digit_bergrup_empat_ditemukan_di_dokumen():
+    """
+    Kasus nyata (KL hasil scan, 4 Nov 2026): NPWP format 16 digit tertulis persis di
+    dokumen tetapi UNSUPPORTED. Bentuknya hanya digit dan titik, jadi dikira angka; sebagai
+    angka ia tidak terbaca (grup 4 digit bukan pemisah ribuan) dan jalur identifier tidak
+    pernah dicoba.
+    """
+    skor, jenis = calculate_match_confidence(
+        "0123.4567.8901.2000",
+        "PT CONTOH JAYA, NPWP: 0123.4567.8901.2000, adalah suatu badan usaha",
+    )
+    assert jenis == "identifier_match"
+    assert skor >= 0.85
+
+
+def test_npwp_16_digit_yang_berbeda_tidak_dianggap_cocok():
+    skor, jenis = calculate_match_confidence(
+        "0123.4567.8901.2000",
+        "PT CONTOH JAYA, NPWP: 0123.4567.8901.3000, adalah suatu badan usaha",
+    )
+    assert jenis is None and skor == 0.0
+
+
+def test_nominal_tetap_dicocokkan_sebagai_angka():
+    """Pengaman perbaikan NPWP: nominal yang terbaca sebagai angka tetap lewat jalur angka."""
+    _, jenis = calculate_match_confidence("17.300.000", "sebesar Rp 17.300.000,- perbulan")
+    assert jenis == "number_match"
+
+
 def test_nomor_berbeda_tidak_dianggap_cocok():
     """Pengaman terpenting: kontrak lain tidak boleh jadi bukti untuk nomor ini."""
     skor, jenis = calculate_match_confidence(

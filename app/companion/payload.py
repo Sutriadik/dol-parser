@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.companion.contract_mapper import map_contract
+from app.companion.mutu import tandai
 from app.companion.sph_mapper import map_sph
 
 SUPPORTED_TYPES = ("contract", "sph")
@@ -45,7 +46,12 @@ def build_companion_payload(
     doc_type = (result.get("document_type") or "").lower()
     src = source_path if source_path and Path(source_path).exists() else None
     if doc_type == "contract":
-        return map_contract(result, pdf_path=src)
-    if doc_type == "sph":
-        return map_sph(result, pdf_path=src)
-    return None
+        payload = map_contract(result, pdf_path=src)
+    elif doc_type == "sph":
+        payload = map_sph(result, pdf_path=src)
+    else:
+        return None
+    # Gerbang mutu: isi yang sah secara skema tetapi menyesatkan PM ditandai di Catatan
+    # Validasi (app/companion/mutu.py). Penolakan (cacat pengiriman) dicek pengirim.
+    tandai(payload)
+    return payload
