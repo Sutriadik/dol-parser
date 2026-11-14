@@ -877,3 +877,77 @@ def test_peringatan_tabel_kosong_terpasang_di_pipeline():
     from app.services import engine
 
     assert "note_tabel_kosong(" in inspect.getsource(engine.OpenADEEngine.process_full)
+
+
+# SPH yang mengutip ulang lampiran permintaan proposal pelanggan (kolom harga kosong).
+# Kasus nyata 2026-10-23: SPH lisensi 5 item terbaca 9 karena tabel kedua ikut digabung;
+# jumlahnya tetap cocok subtotal karena baris tambahan tidak berharga, jadi pemilihan satu
+# salinan tidak pernah terpicu.
+SPH_DENGAN_LAMPIRAN_TANPA_HARGA = """
+| No | Uraian Barang/Jasa | Qty A | Qty B | Total Qty | Satuan | Harga Satuan | Jumlah Harga |
+|:--:|:---|--:|--:|--:|:--:|--:|--:|
+| 1 | AAA-1 Lisensi Contoh Alfa | 10 | 20 | 30 | Unit/Tahun | 1.000.000 | 30.000.000 |
+| 2 | BBB-2 Lisensi Contoh Beta | 5 | 0 | 5 | Unit/Tahun | 2.000.000 | 10.000.000 |
+| | Jumlah Harga | | | | | | 40.000.000 |
+| | PPN 11% | | | | | | 4.400.000 |
+| | Total Harga | | | | | | 44.400.000 |
+
+<!-- PAGE BREAK -->
+
+## Lampiran Permintaan Proposal Penawaran
+
+| No | Spesifikasi | Satuan | A | B | Jumlah | Harga Satuan | Jumlah Harga |
+|:--:|:---|:--:|--:|--:|--:|--:|--:|
+| 1 | Lisensi Contoh Alfa | Unit / Tahun | 10 | 20 | 30 | | |
+| 2 | Lisensi Contoh Beta | Unit / Tahun | 5 | | 5 | | |
+| Jumlah | Jumlah | Jumlah | Jumlah | Jumlah | Jumlah | Jumlah | |
+"""
+
+
+def _rekonsiliasi_sph(md, acuan):
+    from app.extractors.reconcile import reconcile_items
+    from app.parsers.table_extractor import extract_item_groups_from_markdown_tables
+    from app.schemas.sph import SPHItemDetail
+
+    kelompok = extract_item_groups_from_markdown_tables(md, doc_type="sph")
+    return reconcile_items(
+        [],
+        [i for g in kelompok for i in g],
+        SPHItemDetail,
+        "nama_item",
+        "total_harga",
+        "Total Harga",
+        acuan,
+        table_groups=kelompok,
+        markdown_text=md,
+    )
+
+
+def test_lampiran_permintaan_tanpa_harga_tidak_menggandakan_item_sph():
+    items = _rekonsiliasi_sph(SPH_DENGAN_LAMPIRAN_TANPA_HARGA, [40_000_000, 44_400_000])
+    assert [i.nama_item for i in items] == [
+        "AAA-1 Lisensi Contoh Alfa",
+        "BBB-2 Lisensi Contoh Beta",
+    ]
+    assert sum(i.total_harga or 0 for i in items) == 40_000_000
+
+
+def test_tabel_bersambung_tanpa_harga_di_potongan_kedua_tidak_dibuang():
+    """
+    Pembeda dari kasus lampiran: potongan kedua tabel bersambung memuat item BARU berharga.
+    Satu potongan saja tidak cocok subtotal, jadi gabungannya tetap dipakai.
+    """
+    md = """
+| No | Uraian Barang/Jasa | Qty | Satuan | Harga Satuan | Jumlah Harga |
+|---|---|---|---|---|---|
+| 1 | Barang Contoh A | 1 | unit | 1.000.000 | 1.000.000 |
+
+<!-- PAGE BREAK -->
+
+| No | Uraian Barang/Jasa | Qty | Satuan | Harga Satuan | Jumlah Harga |
+|---|---|---|---|---|---|
+| 2 | Barang Contoh B | 1 | unit | 2.000.000 | 2.000.000 |
+| | Jumlah Harga | | | | 3.000.000 |
+"""
+    items = _rekonsiliasi_sph(md, [3_000_000, None])
+    assert [i.nama_item for i in items] == ["Barang Contoh A", "Barang Contoh B"]
