@@ -130,9 +130,11 @@ def _identifier_match(query: str, item_text: str, ocr_factor: float) -> tuple[fl
     kandidat = [t for t in re.split(r"\s{2,}|[,;()\[\]]", item_text or "") if t.strip()]
     kandidat.append(item_text or "")
     # Juga coba gabungan token bersebelahan: OCR memecah "K. TEL.054321" jadi dua token.
+    # Satu token sendiri ikut dicoba: "NPWP: 0123.4567.8901.2000, adalah ..." tidak punya
+    # potongan yang hanya berisi nomornya, karena label "NPWP:" menempel di potongan koma.
     kata = (item_text or "").split()
     kandidat += [
-        "".join(kata[i : i + n]) for n in (2, 3, 4) for i in range(max(0, len(kata) - n + 1))
+        "".join(kata[i : i + n]) for n in (1, 2, 3, 4) for i in range(max(0, len(kata) - n + 1))
     ]
 
     q_folded = identifier_skeleton(query, fold_ocr=True)
@@ -176,7 +178,10 @@ def calculate_match_confidence(
             return round(0.95 * ocr_factor, 3), "date_match"
         return 0.0, None
 
-    if is_numeric_query(query):
+    # Hanya digit dan titik belum tentu angka: NPWP 16 digit "0123.4567.8901.2000" dan rekening
+    # "131.00.8888818.7" tidak terbaca sebagai angka, lalu dulu langsung gagal di sini tanpa
+    # pernah dicoba sebagai identifier (kasus nyata: NPWP tertulis persis tetapi UNSUPPORTED).
+    if is_numeric_query(query) and parse_id_number(query) is not None:
         return _number_match(query, item_text, ocr_factor)
 
     # Identifier didahulukan: `canon()` memecahnya di setiap titik/garis miring, sehingga
