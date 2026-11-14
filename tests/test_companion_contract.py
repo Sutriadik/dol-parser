@@ -693,3 +693,49 @@ def test_alasan_status_berisi_pesan_validasi_untuk_field_itu():
     # Peringatan tingkat dokumen tidak disebar ke setiap field.
     assert fields["Total Harga Pekerjaan"]["status_reason"] is None
     assert validate_payload(payload) == []
+
+
+def test_field_di_antrean_pm_selalu_punya_alasan_status():
+    """
+    Potret 23 Okt: 40 field `perlu_dicek` dan 15 `tidak_ada_di_dokumen` masuk antrean tanpa
+    Alasan Status, karena alasan hanya datang dari aturan validasi. Status yang ditentukan bukti
+    kini membawa alasannya sendiri; bukti kuat/cukup tetap tanpa alasan supaya kolomnya sunyi.
+    """
+    raw = _sample_contract_extraction()
+    raw["evidence"] = [
+        {
+            "field": "Nama Pekerjaan",
+            "value": "Pengadaan Contoh",
+            "page": 1,
+            "evidence_text": "Pengadaan Contoh",
+            "evidence_score": 0.61,
+            "match_type": "phrase_containment",
+            "status": "REVIEW_REQUIRED",
+        },
+        {"field": "Nomor Kontrak Kerja", "value": "X/1", "status": "UNSUPPORTED"},
+        {"field": "Tanggal Mulai", "value": None, "status": "MISSING"},
+        {
+            "field": "Total Harga Pekerjaan",
+            "value": "150000000",
+            "page": 2,
+            "evidence_score": 0.95,
+            "match_type": "number_match",
+            "status": "AUTO_VERIFIED",
+        },
+        {
+            "field": "Tanggal Selesai",
+            "value": "2026-01-01",
+            "page": 2,
+            "evidence_score": 0.9,
+            "match_type": "date_match",
+            "issues": ["ocr_kedua_berbeda"],
+            "status": "REVIEW_REQUIRED",
+        },
+    ]
+    fields = {f["field_path"]: f for f in map_contract(raw)["extracted_field"]}
+
+    assert "0.61" in fields["Nama Pekerjaan"]["status_reason"]
+    assert "tidak ditemukan" in fields["Nomor Kontrak Kerja"]["status_reason"]
+    assert fields["Tanggal Mulai"]["status_reason"]
+    assert "OCR kedua" in fields["Tanggal Selesai"]["status_reason"]
+    assert fields["Total Harga Pekerjaan"]["status_reason"] is None
