@@ -99,10 +99,15 @@ def cmd_map(path: Path, pdf: str | None = None) -> int:
 
 def cmd_check(path: Path) -> int:
     payload = json.loads(path.read_text(encoding="utf-8"))
-    problems = validate_payload(payload)
+    from app.companion.mutu import periksa
+
+    temuan = periksa(payload)
+    for t in temuan:
+        print(f"   {t}")
+    problems = validate_payload(payload) + [str(t) for t in temuan if t.tingkat == "tolak"]
     if not problems:
         total = sum(len(v) for v in payload.values())
-        print(f"{total} baris / {len(payload)} tabel, semua sesuai skema")
+        print(f"{total} baris / {len(payload)} tabel, sesuai skema; {len(temuan)} tanda untuk PM")
         return 0
     print(f"{len(problems)} masalah:")
     for p in problems:

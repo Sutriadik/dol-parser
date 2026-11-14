@@ -33,6 +33,7 @@ from typing import Any
 
 import httpx
 
+from app.companion.mutu import penolakan
 from app.logger import logger
 from dol_schema import (
     ALL_TABLES,
@@ -258,7 +259,7 @@ class CompanionPusher:
 
     # entri
     def plan(self, payload: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-        masalah = validate_payload(payload)
+        masalah = validate_payload(payload) + [str(t) for t in penolakan(payload)]
         if masalah:
             raise CompanionPushError(
                 "Payload tidak lolos validasi, tidak dikirim. Perbaiki dulu:\n  "

@@ -50,9 +50,8 @@ class _TableHTMLParser(HTMLParser):
             self._current_row.append(cell_text)
             for _ in range(self._colspan - 1):
                 self._current_row.append("")
-        elif tag == "tr":
-            if self._current_row and any(c.strip() for c in self._current_row):
-                self.rows.append(self._current_row)
+        elif tag == "tr" and self._current_row and any(c.strip() for c in self._current_row):
+            self.rows.append(self._current_row)
 
     def handle_data(self, data: str):
         if self._in_cell:
