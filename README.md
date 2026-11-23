@@ -36,7 +36,7 @@ awal (menit mengetik ulang per SPH, jumlah BAST yang dikembalikan) belum dikumpu
 | OCR | RapidOCR (default) | alternatif: Apple Vision (`mac`), Tesseract, PaddleOCR |
 | LLM | Qwen 2.5 7B (`qwen2.5:7b`) lewat Ollama | jalan lokal, dokumen tidak keluar dari mesin |
 | Skema ekstraksi | Pydantic v2 | per jenis dokumen, di `app/schemas/` |
-| Skema database | repo `dol-schema`, versi `companion-2026.10.6` | dipasang editable dari folder sebelah |
+| Skema database | repo `dol-schema`, versi `companion-2026.11.1` | dipasang editable dari folder sebelah |
 | Penyimpanan | NocoDB (API v2) | tempat PM mengonfirmasi per field |
 | Orkestrasi | n8n | dipegang RPA Engineer, di luar repo ini |
 
@@ -145,11 +145,11 @@ flowchart TB
 ```
 
 dol-schema ikut di dua titik. Pemeta companion memakai nama tabel & kolomnya untuk menyusun
-`companion_payload`, dan pusher bawaan (`NOCODB_PUSH_ENABLED=1` atau `scripts/companion.py
---push`) menjalankan `validate_payload` sebelum mengirim. **Di jalur n8n, payload tidak
-divalidasi dol-schema sebelum masuk NocoDB**: n8n meneruskannya apa adanya. Siapa yang
-seharusnya memvalidasi di jalur itu (FastAPI sebelum callback, atau n8n membaca
-`generated/schema.json`) belum diputuskan bersama RPA Engineer.
+`companion_payload`, dan `build_companion_payload()` menjalankan `validate_payload` serta gerbang
+mutu `app/companion/mutu.py` (di samping pemeriksaan ulang pada `NOCODB_PUSH_ENABLED=1` dan
+`scripts/companion.py --push`) sebelum payload dikembalikan ke API/n8n. Untuk validasi di luar
+Python (n8n `ajv` maupun compiler BAST), `dol-schema` juga menyediakan `generated/payload.schema.json`
+(JSON Schema draft 2020-12).
 
 ---
 

@@ -1073,3 +1073,139 @@ def test_ocr_auto_memakai_mesin_bawaan_server(engine_bertiruan):
     mesin, pdf, docling, _paddle = engine_bertiruan()
     mesin.parse(pdf, ocr="auto")
     assert docling.panggilan[0]["ocr_engine"] is None
+
+
+def test_validasi_sph_terbilang_urutan_tanggal_dan_pihak_identik():
+    ok = {
+        "Nomor SPH": "01/SPH/2026",
+        "Tanggal SPH": "2026-05-10",
+        "Tanggal Surat Permintaan Dirujuk": "2026-05-01",
+        "Berlaku Sampai Tanggal": "2026-05-24",
+        "Vendor": {"Nama Vendor": "PT Vendor Contoh"},
+        "Tujuan Surat / Klien": "PT Klien Contoh",
+        "Subtotal": 10_000_000,
+        "Nilai PPN": 1_100_000,
+        "Grand Total": 11_100_000,
+        "Jumlah Terbilang": "Sebelas Juta Seratus Ribu Rupiah",
+        "Daftar Penawaran Harga": [
+            {"Volume / Qty": 1, "Harga Satuan": 10_000_000, "Total Harga": 10_000_000}
+        ],
+    }
+    assert validate_sph(ok).status == "pass"
+
+    salah_sph = dict(
+        ok,
+        **{
+            "Berlaku Sampai Tanggal": "2026-05-05",
+            "Tanggal Surat Permintaan Dirujuk": "2026-05-15",
+            "Tujuan Surat / Klien": "PT Vendor Contoh",
+            "Jumlah Terbilang": "Dua Belas Juta Rupiah",
+        },
+    )
+    isu = {i.rule: i for i in validate_sph(salah_sph).issues}
+    assert {"terbilang_matches_amount", "sph_valid_after_date", "sph_after_spph_date"} <= set(isu)
+    assert "sph_vendor_distinct_from_client" in isu
+    assert "Grand Total" in isu["terbilang_matches_amount"].fields
+
+    terbilang_rusak = dict(ok, **{"Jumlah Terbilang": "angka rusak tidak terbaca"})
+    isu_rusak = {i.rule for i in validate_sph(terbilang_rusak).issues}
+    assert "terbilang_unparseable" in isu_rusak
+
+
+def test_validasi_has_items_memperingatkan_daftar_item_kosong_saat_ada_nominal():
+    sph_kosong = {
+        "Nomor SPH": "01/SPH/2031",
+        "Vendor": {"Nama Vendor": "PT Vendor Contoh"},
+        "Subtotal": 10_000_000,
+        "Grand Total": 10_000_000,
+        "Daftar Penawaran Harga": [],
+    }
+    isu_sph = [i for i in validate_sph(sph_kosong).issues if i.rule == "has_items"]
+    assert len(isu_sph) == 1
+    assert isu_sph[0].severity.value == "warning"
+    assert isu_sph[0].fields == ["Daftar Penawaran Harga"]
+
+    kontrak_kosong = {
+        "Nomor Kontrak Kerja": "01/SPK/2031",
+        "Nama Pekerjaan": "Pengadaan Contoh",
+        "Pihak Pertama": {"Nama Perusahaan": "PT A"},
+        "Pihak Kedua": {"Nama Perusahaan": "PT B"},
+        "sub total": 10_000_000,
+        "Total Harga Pekerjaan": 10_000_000,
+        "List Item/Barang": [],
+    }
+    isu_kontrak = [i for i in validate_contract(kontrak_kosong).issues if i.rule == "has_items"]
+    assert len(isu_kontrak) == 1
+    assert isu_kontrak[0].fields == ["List Item/Barang"]
+
+    tanpa_nominal = {
+        "Nomor SPH": "01/SPH/2031",
+        "Vendor": {"Nama Vendor": "PT Vendor Contoh"},
+        "Daftar Penawaran Harga": [],
+    }
+    assert not any(i.rule == "has_items" for i in validate_sph(tanpa_nominal).issues)
+
+    dengan_item = dict(
+        sph_kosong,
+        **{
+            "Daftar Penawaran Harga": [
+                {"Volume / Qty": 1, "Harga Satuan": 10_000_000, "Total Harga": 10_000_000}
+            ]
+        },
+    )
+    assert not any(i.rule == "has_items" for i in validate_sph(dengan_item).issues)
+
+
+def test_tanggal_ejaan_kata_terekstrak_dan_koreksi_karangan_llm():
+    from app.extractors.reconcile import koreksi_tanggal_dokumen_ejaan
+    from app.schemas.contract import ContractExtractionSchema
+
+    md = (
+        "Pada hari ini KAMIS Tanggal DUA PULUH TIGA Bulan JULI Tahun DUA RIBU DUA PULUH ENAM, "
+        "bertempat di Kampus Contoh antara Pihak Pertama dan Pihak Kedua setelah negosiasi "
+        "tanggal 21 Juli 2026."
+    )
+    hints = ContextAnalyzer().get_entity_hints(md)
+    assert hints["Tanggal Pembuatan Dokumen"] == "23 Juli 2026"
+
+    karangan = ContractExtractionSchema.model_validate(
+        {
+            "Pihak Pertama": {"Nama Perusahaan": "PT A"},
+            "Pihak Kedua": {"Nama Perusahaan": "PT B"},
+            "Tanggal Pembuatan Dokumen": "25 Juli 2026",
+            "List Item/Barang": [],
+        }
+    )
+    koreksi_tanggal_dokumen_ejaan(karangan, md)
+    assert karangan.tanggal_pembuatan_dokumen == "23 Juli 2026"
+
+    sah_lain = ContractExtractionSchema.model_validate(
+        {
+            "Pihak Pertama": {"Nama Perusahaan": "PT A"},
+            "Pihak Kedua": {"Nama Perusahaan": "PT B"},
+            "Tanggal Pembuatan Dokumen": "21 Juli 2026",
+            "List Item/Barang": [],
+        }
+    )
+    koreksi_tanggal_dokumen_ejaan(sah_lain, md)
+    assert sah_lain.tanggal_pembuatan_dokumen == "21 Juli 2026"
+
+
+def test_persentase_ppn_diambil_dari_label_tabel_ppn_tanpa_menimpa_llm():
+    from types import SimpleNamespace
+
+    from app.extractors.reconcile import lengkapi_keterangan_ppn
+
+    dok = SimpleNamespace(keterangan_ppn=None, persentase_ppn=None)
+    lengkapi_keterangan_ppn(
+        dok, "| Sub Total : | 100.000.000 |\n| PPN 11% : | 11.000.000 |\n", "persentase_ppn"
+    )
+    assert dok.persentase_ppn == "11%"
+
+    ganda = SimpleNamespace(keterangan_ppn=None, persentase_ppn=None)
+    lengkapi_keterangan_ppn(ganda, "PPN 11% atau PPN 12%", "persentase_ppn")
+    assert ganda.persentase_ppn is None
+
+    terisi = SimpleNamespace(keterangan_ppn=None, persentase_ppn="12%")
+    lengkapi_keterangan_ppn(terisi, "| PPN 11% : | 11.000.000 |\n", "persentase_ppn")
+    assert terisi.persentase_ppn == "12%"

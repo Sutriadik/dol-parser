@@ -72,9 +72,11 @@ def test_kalimat_tidak_terbaca_tidak_menebak_arah():
     "teks,harapan",
     [
         ("22 Juni 2026", "2026-06-22"),
+        ("5 August 2026", "2026-08-05"),
         ("11/08/2026", "2026-08-11"),
         ("2026-06-02", "2026-06-02"),
         ("Tanggal Sebelas Bulan Agustus Tahun Dua Ribu Dua Puluh Enam", "2026-08-11"),
+        ("Tanggal Dua Puluh Tiga Bulan Juli Tahun Dua Ribu Dua Puluh Enam", "2026-07-23"),
     ],
 )
 def test_tanggal_indonesia_terbaca(teks, harapan):

@@ -12,7 +12,12 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.evidence.matcher import canon
-from app.extractors.deterministic.dates import find_dates
+from app.extractors.deterministic.dates import (
+    find_dates,
+    find_spelled_dates,
+    format_id_date,
+    parse_id_date,
+)
 from app.extractors.deterministic.numbers import (
     TARIF_PPN_UMUM,
     amounts_equal,
@@ -319,13 +324,18 @@ _TERMASUK_PPN = re.compile(
     rf"{_PPN_PERSEN}",
     re.I,
 )
+_TARIF_PPN_TERTULIS = re.compile(
+    r"\b(?:ppn|vat|tax|pajak\s+pertambahan\s+nilai(?:\s*\(\s*ppn\s*\))?)\s*(?:\(\s*)?"
+    r"(?P<persen>\d{1,2}(?:[.,]\d{1,2})?\s*%)\s*\)?",
+    re.I,
+)
 
 
 def lengkapi_keterangan_ppn(ext: BaseModel, markdown_text: str, attr_persen: str) -> None:
     """
     Isi `keterangan_ppn` dengan kalimat yang menyatakan harga sudah/belum termasuk PPN,
     apa adanya ("belum termasuk PPN 11%"), dan tarif PPN yang kosong bila kalimat itu
-    menuliskannya.
+    atau baris tarif PPN tunggal (mis. "PPN 11% : 76.560.000") menuliskannya.
 
     Dikosongkan bila dokumen tidak menyebut PPN secara eksplisit ("sudah termasuk pajak-pajak"
     tidak dihitung) atau menyebut keduanya: tabel "Jumlah Sebelum PPN / Setelah PPN" sudah
@@ -333,13 +343,45 @@ def lengkapi_keterangan_ppn(ext: BaseModel, markdown_text: str, attr_persen: str
     """
     teks = re.sub(r"\s+", " ", markdown_text)
     belum, termasuk = list(_BELUM_PPN.finditer(teks)), list(_TERMASUK_PPN.finditer(teks))
-    if bool(belum) == bool(termasuk):
+    if bool(belum) != bool(termasuk):
+        temuan = belum or termasuk
+        ext.keterangan_ppn = temuan[0].group(0).strip()
+        persen = next((m.group("persen") for m in temuan if m.group("persen")), None)
+        if persen and not getattr(ext, attr_persen):
+            setattr(ext, attr_persen, re.sub(r"\s+", "", persen))
+
+    if not getattr(ext, attr_persen):
+        tarif_unik = list(
+            dict.fromkeys(
+                re.sub(r"\s+", "", m.group("persen")) for m in _TARIF_PPN_TERTULIS.finditer(teks)
+            )
+        )
+        if len(tarif_unik) == 1:
+            setattr(ext, attr_persen, tarif_unik[0])
+
+
+def koreksi_tanggal_dokumen_ejaan(ext: BaseModel, markdown_text: str) -> None:
+    """
+    Ganti `tanggal_pembuatan_dokumen` bila dokumen menuliskannya dalam ejaan kata-kata tunggal
+    ("Tanggal DUA PULUH TIGA Bulan JULI Tahun DUA RIBU DUA PULUH ENAM") sementara isian LLM
+    kosong atau tidak ada di dokumen (karangan LLM, bukan tanggal sah lain di dokumen).
+    """
+    unik = list(dict.fromkeys(find_spelled_dates(markdown_text)))
+    if len(unik) != 1:
         return
-    temuan = belum or termasuk
-    ext.keterangan_ppn = temuan[0].group(0).strip()
-    persen = next((m.group("persen") for m in temuan if m.group("persen")), None)
-    if persen and not getattr(ext, attr_persen):
-        setattr(ext, attr_persen, re.sub(r"\s+", "", persen))
+    d_ejaan = unik[0]
+    sekarang = getattr(ext, "tanggal_pembuatan_dokumen", None)
+    d_llm = parse_id_date(sekarang) if sekarang else None
+    if d_llm == d_ejaan:
+        return
+    if d_llm is not None and d_llm in find_dates(markdown_text):
+        return
+    pengganti = format_id_date(d_ejaan)
+    logger.warning(
+        f"Tanggal Pembuatan Dokumen '{sekarang}' tidak tertulis di dokumen; memakai tanggal "
+        f"ejaan kata-kata '{pengganti}'."
+    )
+    ext.tanggal_pembuatan_dokumen = pengganti
 
 
 _HANYA_TANGGAL = re.compile(r"\d{1,2}\s+[A-Za-z]+\s+\d{4}")

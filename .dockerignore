@@ -15,5 +15,14 @@ nocodb-data/
 # folder ini dipasang sebagai bind mount read-only, jadi container tetap bisa membacanya
 # tanpa dokumennya menjadi bagian dari image.
 sample_pdfs/
-"Hasil Extract Landing AI/"
-"Data Project BUT/"
+.env
+.env.*
+!.env.example
+eval/golden/
+Briefing-Magang.pdf
+Hasil Extract Landing AI/
+Hasil Parsing Landing AI/
+Data Project BUT/
+storage/temp_uploads/
+.claude/
+.ruff_cache/

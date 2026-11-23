@@ -57,6 +57,7 @@ from app.extractors.reconcile import (  # noqa: F401
     fill_terbilang_from_text,
     find_terbilang_in_text,
     koreksi_subtotal_salah_kolom,
+    koreksi_tanggal_dokumen_ejaan,
     lengkapi_keterangan_ppn,
     perusahaan_sama,
     prefer_confirmed_amount,
@@ -738,6 +739,7 @@ class OllamaExtractor:
                 "nama_rekening": "Nama Rekening Bank",
             },
         )
+        koreksi_tanggal_dokumen_ejaan(extracted, markdown_text)
 
         # Total PPN sengaja tidak dihitung dari (total - sub total): nilai hitungan tidak punya kutipan
         # untuk dikonfirmasi PM, dan membuat aturan "sub total + PPN = total" selalu lolos.

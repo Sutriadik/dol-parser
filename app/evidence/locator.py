@@ -8,14 +8,20 @@ Catatan kebijakan: status AUTO_* hanya rekomendasi. Sesuai aturan proyek, klausu
 kontrak dan harga tetap wajib dikunci PM per field sebelum dipakai.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.document_ir.models import BBox, DocumentIR, union_bbox
 from app.evidence.matcher import calculate_match_confidence, canon, is_numeric_query
-from app.extractors.deterministic.numbers import format_number_for_matching
+from app.extractors.deterministic.numbers import format_number_for_matching, parse_id_number
 from app.logger import logger
+from app.parsers.table_extractor import (
+    baca_volume,
+    detect_item_columns,
+    extract_tables_from_markdown,
+)
 from app.schemas.common import BoundingBox
 from app.schemas.evidence import FieldEvidence, FieldStatus, Severity, ValidationReport
 
@@ -26,6 +32,9 @@ SKIP_KEYS = {
     "raw_markdown",
     "_kategori_terdeteksi",
     "Nomor Item",
+    # Nomor urut pasal ("1".."18") gagal dicocokkan sebagai angka 1-2 digit di dalam teks
+    # paragraf dan membanjiri antrean PM dengan alarm palsu UNSUPPORTED (sejajar Nomor Item/No).
+    "Nomor Pasal",
     "No",
     # Diturunkan dari judul kolom OTC/MRC; mencari teks "MRC" di dokumen tidak membuktikan
     # apa pun dan hanya menambah baris "perlu dicek" di antrean PM.
@@ -35,7 +44,13 @@ SKIP_KEYS = {
 # pemisah) adalah bukti yang setara dengan containment. "identifier_match_ocr_tolerant"
 # SENGAJA tidak masuk -- ia menyamakan O dengan 0 dan I dengan 1, toleransi yang cukup
 # untuk menautkan bukti tapi tidak cukup untuk menyatakan nilainya terverifikasi.
-STRONG_MATCH_TYPES = {"exact_match", "number_match", "phrase_containment", "identifier_match"}
+STRONG_MATCH_TYPES = {
+    "exact_match",
+    "number_match",
+    "phrase_containment",
+    "identifier_match",
+    "date_match",
+}
 MULTI_BLOCK_WINDOW = 3
 MULTI_BLOCK_PENALTY = 0.03  # gabungan blok hanya menang jika jelas lebih baik dari satu blok
 VERIFIED_MIN_SCORE = 0.85
@@ -147,6 +162,88 @@ def iter_leaf_fields(data: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
         yield prefix, data
 
 
+_VOLUME_KEYS = {"volume", "Volume / Qty", "Volume"}
+_ITEM_FIELD_RE = re.compile(r"^(.+)\[(\d+)\]\.([^.]+)$")
+
+
+def _locate_table_item_quantity(
+    path: str,
+    value: Any,
+    extracted: dict[str, Any],
+    ir: DocumentIR,
+) -> EvidenceMatch | None:
+    """
+    Cari volume item (termasuk angka 1-2 digit seperti Qty=1 atau Vol=10) pada kolom Qty/Vol
+    di baris tabel yang uraian itemnya sama. Tidak pernah mencocokkan terhadap kolom No.
+    """
+    m = _ITEM_FIELD_RE.match(path)
+    if not m or m.group(3) not in _VOLUME_KEYS:
+        return None
+    items_key, idx = m.group(1), int(m.group(2))
+    items = extracted.get(items_key)
+    if not isinstance(items, list) or not (0 <= idx < len(items)):
+        return None
+    item = items[idx]
+    if not isinstance(item, dict):
+        return None
+    target = parse_id_number(value)
+    if target is None:
+        return None
+    item_desc = (
+        item.get("Deskripsi Item/Barang/Pekerjaan")
+        or item.get("Nama Barang/Jasa")
+        or item.get("Deskripsi")
+        or ""
+    )
+    item_desc_c = canon(str(item_desc))
+    if not item_desc_c:
+        return None
+    q_toks = set(item_desc_c.split())
+
+    for page in ir.pages:
+        for block in page.blocks:
+            if block.block_type != "table" and not ("|" in block.text and "\n" in block.text):
+                continue
+            for table in extract_tables_from_markdown(block.text):
+                cols = detect_item_columns(table["headers"])
+                qty_col = cols["qty"]
+                if not qty_col:
+                    continue
+                desc_col = cols["desc"]
+                for row in table["rows"]:
+                    row_qty = baca_volume(row.get(qty_col))
+                    if row_qty is None or abs(row_qty - target) >= 0.01:
+                        continue
+                    row_desc_c = canon(str(row.get(desc_col) or ""))
+                    if not row_desc_c:
+                        continue
+                    r_toks = set(row_desc_c.split())
+                    desc_cocok = (
+                        item_desc_c in row_desc_c
+                        or row_desc_c in item_desc_c
+                        or (len(q_toks & r_toks) / len(q_toks) >= 0.6)
+                    )
+                    if not desc_cocok:
+                        continue
+                    conf = block.source_confidence or 0.95
+                    ocr_factor = max(0.80, min(1.0, conf))
+                    row_text = " | ".join(
+                        str(v).strip()
+                        for k, v in row.items()
+                        if not k.startswith("_") and str(v).strip()
+                    )
+                    return EvidenceMatch(
+                        round(0.90 * ocr_factor, 3),
+                        "number_match",
+                        block.page,
+                        block.bbox,
+                        row_text,
+                        [block.block_id],
+                        conf,
+                    )
+    return None
+
+
 def _is_empty(value: Any) -> bool:
     return value is None or (
         isinstance(value, str) and value.strip().lower() in ("", "null", "none", "n/a", "-")
@@ -179,6 +276,8 @@ def build_field_evidence(
             continue
 
         match = locate_value(value, ir, min_score=min_score)
+        if match is None:
+            match = _locate_table_item_quantity(path, value, extracted, ir)
         rule_score = 0.0 if has_error else 0.5 if has_warning else 1.0
         evidence_score = match.score if match else 0.0
         source_quality = match.source_confidence if match else 0.0
@@ -196,6 +295,10 @@ def build_field_evidence(
             status = FieldStatus.REVIEW_REQUIRED
         elif match.match_type in STRONG_MATCH_TYPES and match.score >= VERIFIED_MIN_SCORE:
             status = FieldStatus.AUTO_VERIFIED
+        elif match.match_type == "identifier_match_ocr_tolerant":
+            # Toleransi O/0, I/1, S/5, B/8 cukup menautkan bukti, tetapi wajib dicek PM --
+            # tanpa cabang ini skor 0,92*0,90=0,828 >= 0,80 tetap lolos sebagai AUTO_ACCEPTED.
+            status = FieldStatus.REVIEW_REQUIRED
         elif match.score >= 0.80:
             status = FieldStatus.AUTO_ACCEPTED
         else:

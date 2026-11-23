@@ -344,13 +344,13 @@ NASIB_KONTRAK = {
     "Jumlah Terbilang": "hasil_ekstraksi",
     "Keterangan PPN": "hasil_ekstraksi",  # belum ada kolom; usulan Status PPN
     "Garansi": "hasil_ekstraksi",
-    "Klausul Jaminan.Nomor Pasal": "hasil_ekstraksi",
+    "Klausul Jaminan.Nomor Pasal": "tidak_disimpan",  # SKIP_KEYS
     "Klausul Jaminan.Uraian Jaminan": "hasil_ekstraksi",
     "Syarat Lampiran Wajib BAST[]": "kolom",
     "Dokumen Pendukung[].Nama Dokumen": "hasil_ekstraksi",
     "Dokumen Pendukung[].Nomor Dokumen": "hasil_ekstraksi",
     "Dokumen Pendukung[].Tanggal Dokumen": "hasil_ekstraksi",
-    "Daftar Pasal Kontrak[].Nomor Pasal": "hasil_ekstraksi",
+    "Daftar Pasal Kontrak[].Nomor Pasal": "tidak_disimpan",  # SKIP_KEYS
     "Daftar Pasal Kontrak[].Judul Pasal": "hasil_ekstraksi",
     "Daftar Penandatangan[].Nama": "hasil_ekstraksi",
     "Daftar Penandatangan[].Jabatan": "hasil_ekstraksi",

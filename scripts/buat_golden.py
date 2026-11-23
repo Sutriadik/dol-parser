@@ -61,8 +61,8 @@ CRITICAL_DEFAULT = {
         "Nomor BAST",
         "Nama Pekerjaan",
         "Tanggal Serah Terima",
-        "Pihak Penyerah.Nama Perusahaan",
-        "Pihak Penerima.Nama Perusahaan",
+        "Pihak Pertama.Nama Perusahaan",
+        "Pihak Kedua.Nama Perusahaan",
     ],
 }
 
@@ -142,7 +142,7 @@ def main() -> int:
     golden = {
         "document": Path(args.dokumen).name,
         "doc_type": doc_type,
-        "profile": (hasil.get("document_profile") or {}).get("profile_name", ""),
+        "profile": (hasil.get("document_profile") or {}).get("kind", ""),
         "source": f"RANGKA OTOMATIS dari {sumber.name}. NILAINYA BELUM DIKOREKSI",
         "notes": (
             "PERIKSA SETIAP NILAI TERHADAP PDF ASLINYA sebelum dipakai. Field yang tidak "

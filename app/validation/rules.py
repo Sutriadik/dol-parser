@@ -20,7 +20,7 @@ from app.extractors.deterministic.numbers import (
 from app.parsers.table_extractor import is_markdown_table_separator, parse_markdown_table_row
 from app.schemas.evidence import Severity, ValidationIssue, ValidationReport
 
-RULE_VERSION = "rules-2026.10.3"
+RULE_VERSION = "rules-2026.11.1"
 # Toleransi absolut untuk selisih pembulatan PPN/harga satuan. Toleransi relatif (0.5%) sempat
 # dicoba tapi meloloskan terbilang yang salah ~Rp824 ribu pada nilai kontrak Rp174 juta.
 ROUNDING_TOLERANCE = 1000.0
@@ -185,6 +185,17 @@ def _check_items(
 
     c.rule("items_sum_matches_subtotal")
     subtotal, total = _num(data.get(subtotal_key)), _num(data.get(total_key))
+    c.rule("has_items")
+    if not items and (subtotal or total):
+        c.add(
+            "has_items",
+            Severity.WARNING,
+            [items_key],
+            "Dokumen memiliki nilai nominal tetapi daftar item kosong -- "
+            "periksa tabel rincian barang/pekerjaan di PDF",
+            expected=">= 1 item",
+            actual=0,
+        )
     # Bila subtotal tidak tertulis, total yang sudah termasuk PPN juga sah sebagai acuan.
     termasuk_ppn = not subtotal and any(_close(line_sum * (1 + t), total) for t in TARIF_PPN_UMUM)
     if (
@@ -221,13 +232,22 @@ def _check_terbilang(
     spelled = terbilang_to_number(words)
     amounts = [(k, _num(data.get(k))) for k in amount_keys]
     amounts = [(k, v) for k, v in amounts if v]
-    if spelled is None or not amounts:
+    if spelled is None:
+        c.add(
+            "terbilang_unparseable",
+            Severity.WARNING,
+            [terbilang_key],
+            "Kalimat terbilang tidak dapat dibaca sebagai angka -- periksa terhadap PDF asli",
+            actual=str(words)[:120],
+        )
+        return
+    if not amounts:
         return
     if not any(_close(float(spelled), v, tolerance=1.0) for _, v in amounts):
         c.add(
             "terbilang_matches_amount",
             Severity.ERROR,
-            [terbilang_key],
+            [terbilang_key, *(k for k, _ in amounts)],
             "Jumlah terbilang tidak sama dengan nominal",
             expected=amounts[0][1],
             actual=spelled,
@@ -355,6 +375,19 @@ def validate_contract(data: dict[str, Any]) -> ValidationReport:
     return c.report()
 
 
+def _check_sph_vendor_distinct(c: _Checker, data: dict[str, Any]) -> None:
+    c.rule("sph_vendor_distinct_from_client")
+    vendor = ((data.get("Vendor") or {}).get("Nama Vendor") or "").strip().lower()
+    klien = (data.get("Tujuan Surat / Klien") or "").strip().lower()
+    if vendor and klien and vendor == klien:
+        c.add(
+            "sph_vendor_distinct_from_client",
+            Severity.WARNING,
+            ["Vendor.Nama Vendor", "Tujuan Surat / Klien"],
+            "Nama Vendor dan Tujuan Surat / Klien identik -- periksa pihak pengirim & penerima SPH",
+        )
+
+
 def validate_sph(data: dict[str, Any]) -> ValidationReport:
     c = _Checker()
     _check_required(c, ["Nomor SPH", "Vendor.Nama Vendor"], data)
@@ -369,6 +402,14 @@ def validate_sph(data: dict[str, Any]) -> ValidationReport:
         "Grand Total",
         data,
     )
+    _check_terbilang(c, "Jumlah Terbilang", ["Grand Total", "Subtotal"], data)
+    _check_field_date_order(
+        c, "sph_valid_after_date", "Tanggal SPH", "Berlaku Sampai Tanggal", data
+    )
+    _check_field_date_order(
+        c, "sph_after_spph_date", "Tanggal Surat Permintaan Dirujuk", "Tanggal SPH", data
+    )
+    _check_sph_vendor_distinct(c, data)
     return c.report()
 
 

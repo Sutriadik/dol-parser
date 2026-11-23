@@ -15,14 +15,20 @@ from pathlib import Path
 from typing import Any
 
 from app.companion.contract_mapper import map_contract
-from app.companion.mutu import tandai
+from app.companion.mutu import penolakan, tandai
 from app.companion.sph_mapper import map_sph
+from app.logger import logger
+from dol_schema import validate_payload
 
 SUPPORTED_TYPES = ("contract", "sph")
 DEFERRED_TYPES = {
     "bast": "Tabel BAST masih usulan (ditunda di dol-schema); hasil ekstraksi BAST hanya "
     "tersimpan di *.extract.json sampai skemanya disepakati bersama RPA & Network.",
 }
+
+
+class PayloadTidakValid(ValueError):
+    """Payload companion gagal validasi skema atau gerbang mutu tingkat `tolak`."""
 
 
 def payload_note(doc_type: str | None) -> str | None:
@@ -34,7 +40,7 @@ def payload_note(doc_type: str | None) -> str | None:
 
 
 def build_companion_payload(
-    result: dict[str, Any], source_path: Path | None = None
+    result: dict[str, Any], source_path: Path | None = None, *, strict: bool = True
 ) -> dict[str, list[dict[str, Any]]] | None:
     """
     Hasil ekstraksi -> {nama_tabel: [baris, ...]} sesuai dol_schema, atau None bila jenis
@@ -52,6 +58,15 @@ def build_companion_payload(
     else:
         return None
     # Gerbang mutu: isi yang sah secara skema tetapi menyesatkan PM ditandai di Catatan
-    # Validasi (app/companion/mutu.py). Penolakan (cacat pengiriman) dicek pengirim.
+    # Validasi (app/companion/mutu.py); cacat skema atau tingkat `tolak` dihentikan di sini.
     tandai(payload)
+    if strict:
+        masalah = validate_payload(payload) + [str(t) for t in penolakan(payload)]
+        if masalah:
+            ringkas = "; ".join(masalah[:5])
+            logger.error(f"Payload companion ditolak sebelum dikembalikan: {ringkas}")
+            raise PayloadTidakValid(
+                "Payload companion tidak lolos validasi/gerbang mutu:\n  "
+                + "\n  ".join(masalah[:10])
+            )
     return payload

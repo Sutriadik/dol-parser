@@ -5,6 +5,7 @@ tanpa memotong redaksi isi sel.
 """
 
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.extractors.deterministic.numbers import (  # noqa: F401 (re-export)
@@ -233,12 +234,29 @@ def _process_table_block(lines: list[str], table_idx: int) -> dict[str, Any] | N
 _KATA_MENYAMBUNG = re.compile(r"(?<=[a-z]{2})(?=[A-Z][a-z]{2})")
 
 
-def _header_matches(header: str, include: list[str], exclude: list[str] = ()) -> bool:
-    h = re.sub(r"[^a-z0-9 ]+", " ", _KATA_MENYAMBUNG.sub(" ", header).lower())
-    h = " " + re.sub(r"\s+", " ", h).strip() + " "
-    if any(f" {ex} " in h or (" " in ex and ex in h) for ex in exclude):
+def _token_mirip(token: str, kw: str) -> bool:
+    if " " in kw or len(kw) < 5 or abs(len(token) - len(kw)) > 1:
         return False
-    return any(f" {inc} " in h or (" " in inc and inc in h) for inc in include)
+    if not (token.isalpha() and kw.isalpha()):
+        return False
+    return SequenceMatcher(None, token, kw).ratio() >= 0.85
+
+
+def _header_matches(header: str, include: list[str], exclude: list[str] = ()) -> bool:
+    h_raw = re.sub(r"[^a-z0-9 ]+", " ", _KATA_MENYAMBUNG.sub(" ", header).lower())
+    toks = h_raw.split()
+    h = " " + " ".join(toks) + " "
+
+    def _cocok(kata: str) -> bool:
+        return (
+            f" {kata} " in h
+            or (" " in kata and kata in h)
+            or any(_token_mirip(t, kata) for t in toks)
+        )
+
+    if any(_cocok(ex) for ex in exclude):
+        return False
+    return any(_cocok(inc) for inc in include)
 
 
 def _find_col(headers: list[str], include: list[str], exclude: list[str] = ()) -> str | None:
@@ -288,6 +306,12 @@ UNIT_PRICE_KEYWORDS = [
     "harga sat",  # singkatan di SPH/SPK berformat LKPP: "Harga Sat (Rp)" | "Jml Harga (Rp)"
     "satuan harga",
     "unit price",
+    "net price",
+    "discounted price",
+    "list price",
+    "offer price",
+    "selling price",
+    "price",
     "rate",
     "harga bulanan",
     "mrc",
@@ -299,6 +323,11 @@ TOTAL_KEYWORDS = [
     "total harga",
     "jumlah harga",
     "harga total",
+    "total price",
+    "ext price",
+    "extended price",
+    "line total",
+    "net total",
     "total",
     "amount",
     "jumlah biaya",
@@ -352,7 +381,20 @@ def detect_item_columns(headers: list[str]) -> dict[str, Any]:
     price = [
         h
         for h in headers
-        if _header_matches(h, UNIT_PRICE_KEYWORDS, ["total", "jumlah harga", "harga total"])
+        if _header_matches(
+            h,
+            UNIT_PRICE_KEYWORDS,
+            [
+                "total",
+                "jumlah harga",
+                "harga total",
+                "sub total",
+                "subtotal",
+                "ext",
+                "extended",
+                "amount",
+            ],
+        )
     ]
     total = [
         h
@@ -449,6 +491,33 @@ def _keterangan_gratis(sel_harga: list[str]) -> str | None:
     return next((v for v in sel_harga if re.fullmatch(r"(?i)free|gratis", v)), None)
 
 
+_SATUAN_TEKNIS_ITEM = {
+    "gb",
+    "tb",
+    "mb",
+    "kb",
+    "w",
+    "u",
+    "y",
+    "sff",
+    "lff",
+    "pst",
+    "pra",
+    "port",
+    "ports",
+    "core",
+    "cores",
+    "mbps",
+    "gbps",
+    "ghz",
+    "mhz",
+    "m",
+    "cm",
+    "mm",
+    "in",
+}
+
+
 def clean_desc_and_extract_item_no(desc: str, current_no: str = "") -> tuple[str, str]:
     """
     Memisahkan nomor urut item yang mungkin terbawa di awal teks deskripsi/pekerjaan
@@ -456,7 +525,7 @@ def clean_desc_and_extract_item_no(desc: str, current_no: str = "") -> tuple[str
 
     Contoh:
     - "1 Penyediaan Fortigate 200f" -> ("1", "Penyediaan Fortigate 200f")
-    - "3SSL" -> ("3", "SSL")
+    - "64GB RDIMM Memory" -> (current_no, "64GB RDIMM Memory")
     - "5 Acess Point Subtotal (Sebelum PPN)" -> ("5", "Acess Point")
     """
     cleaned = desc.strip()
@@ -465,12 +534,29 @@ def clean_desc_and_extract_item_no(desc: str, current_no: str = "") -> tuple[str
         r"(?i)\s+(?:subtotal|grandtotal|total)\s*(?:\([^)]*\))?.*$", "", cleaned
     ).strip()
 
-    # 2. Deteksi nomor urut di awal teks
-    m = re.match(r"^(\d+)(?:[\.\)\-\s]+|\b|\s*)([A-Za-z].*)$", cleaned)
+    cur = (current_no or "").strip()
+    if cur.isdigit():
+        m_same = re.match(rf"^{re.escape(cur)}[.)]\s+([A-Za-z].*)$", cleaned)
+        if m_same:
+            return cur, m_same.group(1).strip()
+        return cur, cleaned
+
+    # 2. Deteksi nomor urut di awal teks saat kolom No belum terisi
+    m = re.match(r"^(\d{1,3})[.)]\s+([A-Za-z].*)$", cleaned)
+    if m and int(m.group(1)) <= 200:
+        return m.group(1), m.group(2).strip()
+
+    m = re.match(r"^(\d{1,3})\s+([A-Za-z].*)$", cleaned)
+    if m and int(m.group(1)) <= 200:
+        kata_awal = re.match(r"[A-Za-z]+", m.group(2)).group(0).lower()
+        if kata_awal not in _SATUAN_TEKNIS_ITEM:
+            return m.group(1), m.group(2).strip()
+
+    m = re.match(r"^(\d{1,2})([A-Z][a-z]{4,}.*)$", cleaned)
     if m:
-        extracted_no = m.group(1)
-        clean_text = m.group(2).strip()
-        return extracted_no, clean_text
+        kata_awal = re.match(r"[A-Za-z]+", m.group(2)).group(0).lower()
+        if kata_awal not in _SATUAN_TEKNIS_ITEM:
+            return m.group(1), m.group(2).strip()
 
     return current_no, cleaned
 

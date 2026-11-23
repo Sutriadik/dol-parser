@@ -951,3 +951,67 @@ def test_tabel_bersambung_tanpa_harga_di_potongan_kedua_tidak_dibuang():
 """
     items = _rekonsiliasi_sph(md, [3_000_000, None])
     assert [i.nama_item for i in items] == ["Barang Contoh A", "Barang Contoh B"]
+
+
+def test_parse_id_number_dengan_suffix_rp_dan_idr():
+    from app.extractors.deterministic.numbers import parse_id_number
+
+    assert parse_id_number("1,250,000,000.00 Rp") == 1_250_000_000.0
+    assert parse_id_number("137,500,000.50 Rp") == 137_500_000.5
+    assert parse_id_number("150.000.000,- Rp") == 150_000_000.0
+    assert parse_id_number("150.000.000,00 IDR") == 150_000_000.0
+
+
+def test_deteksi_kolom_quotation_inggris_dan_typo_tottal():
+    from app.parsers.table_extractor import (
+        clean_desc_and_extract_item_no,
+        detect_item_columns,
+        extract_items_from_markdown_tables,
+    )
+
+    headers = [
+        "No",
+        "Kolom_2",
+        "QUOTATION. Name",
+        "Description",
+        "Qty",
+        "Net Price.(Discounted Price)",
+        "TOTTAL",
+    ]
+    cols = detect_item_columns(headers)
+    assert cols["desc"] == "Description"
+    assert cols["qty"] == "Qty"
+    assert cols["price"] == ["Net Price.(Discounted Price)"]
+    assert cols["total"] == ["TOTTAL"]
+
+    md = (
+        "| No | | QUOTATION. Name | Description | Qty | Net Price.(Discounted Price) | TOTTAL |\n"
+        "|:--:|:--|:--|:--|--:|:--|--:|\n"
+        "| 2 | | SRV-CTO | Server CTO Contoh | 2 | | 100,000,000.00 Rp |\n"
+        "| 3 | | CPU-MOD | CPU Module Contoh | 2 | 50,000,000.00 Rp | |\n"
+        "| 4 | | MEM-64G | 64GB DDR5 Memory Contoh | 8 | | |\n"
+        "| 10 | | NIC-2P | 2-Port 10 Gb/s Adapter Contoh | 4 | | |\n"
+        "| 14 | | PSU-1300 | 1300W Power Supply Contoh | 4 | | |\n"
+        "| 16 | | FAN-8038 | 8038 Generic Fan Module Contoh | 6 | | |\n"
+        "| 41 | | PSU-75W | 75W AC Pluggable PSU Contoh | 2 | | |\n"
+        "| | | | | TOTAL | | 100,000,000.00 Rp |\n"
+    )
+    items = extract_items_from_markdown_tables(md, doc_type="sph")
+    assert len(items) == 7
+    assert items[0]["Total Harga"] == 100_000_000.0
+    assert items[1]["Harga Satuan"] == 50_000_000.0
+    assert items[2]["Nama Barang/Jasa"] == "64GB DDR5 Memory Contoh"
+    assert items[3]["Nama Barang/Jasa"] == "2-Port 10 Gb/s Adapter Contoh"
+    assert items[4]["Nama Barang/Jasa"] == "1300W Power Supply Contoh"
+    assert items[5]["Nama Barang/Jasa"] == "8038 Generic Fan Module Contoh"
+    assert items[6]["Nama Barang/Jasa"] == "75W AC Pluggable PSU Contoh"
+    assert [clean_desc_and_extract_item_no(i["Nama Barang/Jasa"], i["No"])[0] for i in items] == [
+        "2",
+        "3",
+        "4",
+        "10",
+        "14",
+        "16",
+        "41",
+    ]
+    assert sum(i["Total Harga"] or 0 for i in items) == 100_000_000.0

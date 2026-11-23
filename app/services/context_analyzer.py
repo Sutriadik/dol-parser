@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.extractors.deterministic.dates import find_dates
+from app.extractors.deterministic.dates import find_dates, find_spelled_dates, format_id_date
 from app.extractors.deterministic.identifiers import normalize_document_number
 from app.extractors.deterministic.numbers import normalize_id_money_in_text
 from app.logger import logger
@@ -312,6 +312,25 @@ class ContextAnalyzer:
                     put(self._entity(text, "Nama Pekerjaan", raw_job, m_job.start(), 0.85))
                     break
 
+        pembuka = text[:1500]
+        spelled_pembuka = find_spelled_dates(pembuka)
+        if spelled_pembuka:
+            m_sp = re.search(
+                r"\btanggal\s+[^\n]{1,60}?\bbulan\b[^\n]{1,60}?\btahun\b",
+                pembuka,
+                re.IGNORECASE,
+            )
+            pos_sp = m_sp.start() if m_sp else 0
+            put(
+                self._entity(
+                    text,
+                    "Tanggal Pembuatan Dokumen",
+                    format_id_date(spelled_pembuka[0]),
+                    pos_sp,
+                    0.85,
+                )
+            )
+
         # "Dibuat di : Bandung": nama kota berhuruf kapital, satu baris ("dibuat di hadapan
         # Notaris" tidak ikut).
         closings = list(
@@ -332,6 +351,16 @@ class ContextAnalyzer:
                         "Tanggal Pembuatan Dokumen",
                         date_m.group(0),
                         last.end() + date_m.start(),
+                        0.85,
+                    )
+                )
+            elif spelled_tail := find_spelled_dates(tail):
+                put(
+                    self._entity(
+                        text,
+                        "Tanggal Pembuatan Dokumen",
+                        format_id_date(spelled_tail[0]),
+                        last.end(),
                         0.85,
                     )
                 )

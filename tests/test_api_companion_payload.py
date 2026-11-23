@@ -177,3 +177,45 @@ def test_versi_berbeda_ditolak_dengan_petunjuk():
         cek_versi_skema("companion-2026.09.1", "companion-2026.10.2")
     pesan = str(e.value)
     assert "companion-2026.09.1" in pesan and "git pull" in pesan and "DOL_SCHEMA_VERSION" in pesan
+
+
+def test_build_companion_payload_menolak_payload_cacat_gerbang_mutu():
+    from app.companion.payload import PayloadTidakValid, build_companion_payload
+
+    ekstraksi = _sample_contract_extraction()
+    ekstraksi["evidence"].append(
+        {
+            "field": "Lokasi",
+            "value": "Bandung",
+            "page": 1,
+            "evidence_text": "Bandung",
+            "evidence_score": 0.90,
+            "status": "CONFLICT",
+            "issues": [],
+        }
+    )
+    with pytest.raises(PayloadTidakValid, match="Alasan Status"):
+        build_companion_payload(ekstraksi)
+
+    # Cacat skema (mis. page_count <= 0 atau tipe salah tidak lolos strict=True)
+    ekstraksi_cacat = _sample_contract_extraction()
+    ekstraksi_cacat["run_info"]["page_count"] = "bukan-angka"
+    with pytest.raises(PayloadTidakValid, match="page_count"):
+        build_companion_payload(ekstraksi_cacat)
+
+
+def test_payload_kontrak_dan_sph_lolos_json_schema_dol_schema():
+    import jsonschema
+
+    from app.companion.payload import build_companion_payload
+    from tests.test_companion_sph import _extract_sph
+
+    validator = jsonschema.Draft202012Validator(dol_schema.to_json_schema())
+    for nama, sumber in (
+        ("contract", _sample_contract_extraction()),
+        ("sph", _extract_sph()),
+    ):
+        payload = build_companion_payload(sumber)
+        assert payload is not None
+        galat = list(validator.iter_errors(payload))
+        assert galat == [], f"{nama} gagal payload.schema.json: {[e.message for e in galat]}"

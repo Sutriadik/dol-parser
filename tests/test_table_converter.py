@@ -149,3 +149,33 @@ def test_ejaan_asli_di_sel_tabel_tidak_dibetulkan():
         _clean_cell_content("Oracle Database Standart Edition 2")
         == "Oracle Database Standart Edition 2"
     )
+
+
+def test_spesifikasi_sku_tidak_dipecah_titik():
+    from app.parsers.table_converter import _clean_cell_content
+
+    for sku in (
+        "64GB DDR5 Memory",
+        "8SFF Drive Backplane",
+        "74PST Cable 0.55m",
+        "75W AC Pluggable PSU",
+        "10TB Add-on Storage",
+        "2U Server Chassis",
+        "24Ports Switch",
+    ):
+        assert _clean_cell_content(sku) == sku
+
+    assert _clean_cell_content("1Penyediaan Fortigate") == "1. Penyediaan Fortigate"
+    assert _clean_cell_content("2Cpanel License") == "2. Cpanel License"
+
+
+def test_sel_nominal_dengan_suffix_rp_rata_kanan():
+    from app.parsers.table_converter import _is_numeric_cell
+
+    assert _is_numeric_cell("1,250,000,000.00 Rp")
+    assert _is_numeric_cell("150.000.000,00 IDR")
+    md = rows_to_markdown_table(
+        [["Item", "Total Harga"], ["Server CTO Contoh", "1,250,000,000.00 Rp"]]
+    )
+    sep_line = md.splitlines()[1]
+    assert sep_line.rstrip("|").endswith("---:")

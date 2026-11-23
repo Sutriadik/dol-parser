@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 _CURRENCY_PREFIX = re.compile(r"^\s*(?:Rp\.?|IDR)\s*", re.IGNORECASE)
+_CURRENCY_SUFFIX = re.compile(r"\s*(?:Rp\.?|IDR)\s*$", re.IGNORECASE)
 _TRAILING_SEN = re.compile(r",\s*(?:-+|0{2})\s*$")
 _ID_THOUSANDS = re.compile(r"^\d{1,3}(?:\.\d{3})+$")
 # Koma desimal yang terbaca titik oleh OCR: "3.200.000.00". Grup ribuan selalu tiga digit,
@@ -48,6 +49,7 @@ def parse_id_number(value: Any) -> float | None:
         return float(value)
 
     s = _CURRENCY_PREFIX.sub("", str(value)).strip()
+    s = _CURRENCY_SUFFIX.sub("", s).strip()
     s = _TRAILING_SEN.sub("", s)
     s = _SPASI_RIBUAN.sub(".", s)
     s = re.sub(r"[\s ]", "", s)

@@ -19,6 +19,10 @@ from typing import Any
 
 from app.config import config
 from app.document_ir.adapter import content_hash
+from app.extractors.deterministic.dates import (
+    parse_angka_kata,  # noqa: F401 (re-export)
+    parse_id_date,
+)
 from app.extractors.deterministic.numbers import parse_id_number
 
 # Status bukti pipeline (app/schemas/evidence.FieldStatus) -> pilihan nilai di dol_schema.
@@ -53,34 +57,6 @@ _JENIS_BIAYA = {"OTC": "otc", "MRC": "mrc", "OTC dan MRC": "otc_dan_mrc"}
 
 def jenis_biaya(v: Any) -> str | None:
     return _JENIS_BIAYA.get(txt(v) or "")
-
-
-_BULAN = {
-    "januari": 1,
-    "februari": 2,
-    "maret": 3,
-    "april": 4,
-    "mei": 5,
-    "juni": 6,
-    "juli": 7,
-    "agustus": 8,
-    "september": 9,
-    "oktober": 10,
-    "november": 11,
-    "desember": 12,
-}
-_SATUAN = {
-    "nol": 0,
-    "satu": 1,
-    "dua": 2,
-    "tiga": 3,
-    "empat": 4,
-    "lima": 5,
-    "enam": 6,
-    "tujuh": 7,
-    "delapan": 8,
-    "sembilan": 9,
-}
 
 
 def document_key(result: dict[str, Any], pdf_path: Path | None = None) -> str:
@@ -119,93 +95,13 @@ def iso(d: date | None) -> str | None:
     return d.isoformat() if d else None
 
 
-def _safe_date(y: int, m: int, d: int) -> date | None:
-    try:
-        return date(y, m, d)
-    except ValueError:
-        return None
-
-
-def parse_angka_kata(teks: str) -> int | None:
-    """
-    Bilangan Indonesia berupa kata -> int. Cukup untuk tanggal: hari 1-31, tahun 2000-2099.
-
-    Diperlukan karena 3 dari 11 BAST menulis tanggal HANYA dalam kata, tanpa angka
-    pembanding dalam kurung ("tanggal Dua Puluh Dua bulan Juni tahun Dua Ribu Dua Puluh Enam").
-    Tanpa ini, tanggal dokumen-dokumen itu selalu NULL.
-    """
-    kata = [w for w in re.split(r"[\s-]+", teks.lower().strip()) if w]
-    if not kata:
-        return None
-    # Tiga penampung, karena satu penampung tidak cukup: pengali ("puluh") memakai angka
-    # SEBELUMNYA, sedangkan sisa kelompok ("dua" pada "dua puluh dua") harus DITAMBAHKAN.
-    # Versi pertama hanya punya `sekarang` sehingga "dua puluh dua" terbaca 2, bukan 22.
-    total = 0  # kelompok yang sudah ditutup oleh "ribu"
-    grup = 0  # kelompok berjalan (< 1000) yang sudah pasti
-    sekarang = 0  # satuan yang belum tahu akan dikali apa
-    for w in kata:
-        if w == "se":  # jaga-jaga bila terpisah spasi
-            sekarang = 1
-        elif w in _SATUAN:
-            sekarang = _SATUAN[w]
-        elif w == "sepuluh":
-            grup += 10
-            sekarang = 0
-        elif w == "sebelas":
-            grup += 11
-            sekarang = 0
-        elif w == "belas":  # "tiga belas" = 13
-            grup += 10 + sekarang
-            sekarang = 0
-        elif w == "puluh":  # "dua puluh" = 20, satuan berikutnya ditambahkan
-            grup += (sekarang or 1) * 10
-            sekarang = 0
-        elif w == "ratus":
-            grup += (sekarang or 1) * 100
-            sekarang = 0
-        elif w == "seratus":
-            grup += 100
-            sekarang = 0
-        elif w in ("ribu", "seribu"):
-            total += (grup + sekarang or 1) * 1000
-            grup = sekarang = 0
-        else:
-            return None  # kata asing -> jangan menebak
-    return (total + grup + sekarang) or None
-
-
 def parse_indonesian_date(text: str | None) -> date | None:
     """
     Kembalikan date bila teks bisa dibaca dengan yakin, selain itu None.
     Sengaja konservatif: lebih baik NULL daripada tanggal yang salah tafsir -- teks aslinya
     tetap tersimpan di kolom `*_text` sebagai bukti.
     """
-    if not text:
-        return None
-    t = str(text).strip().lower()
-
-    m = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", t)  # 2026-08-11
-    if m:
-        y, mo, d = (int(x) for x in m.groups())
-        return _safe_date(y, mo, d)
-
-    m = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b", t)  # 11/08/2026
-    if m:
-        d, mo, y = (int(x) for x in m.groups())
-        return _safe_date(y, mo, d)
-
-    m = re.search(r"\b(\d{1,2})\s+([a-z]+)\s+(\d{4})\b", t)  # 11 Agustus 2026
-    if m and m.group(2) in _BULAN:
-        return _safe_date(int(m.group(3)), _BULAN[m.group(2)], int(m.group(1)))
-
-    # Seluruhnya kata: "tanggal Dua Puluh Dua bulan Juni tahun Dua Ribu Dua Puluh Enam"
-    m = re.search(r"tanggal\s+([a-z\s]+?)\s+bulan\s+([a-z]+)\s+tahun\s+([a-z\s]+)", t)
-    if m and m.group(2) in _BULAN:
-        hari = parse_angka_kata(m.group(1))
-        tahun = parse_angka_kata(m.group(3))
-        if hari and tahun and 1 <= hari <= 31 and 2000 <= tahun <= 2099:
-            return _safe_date(tahun, _BULAN[m.group(2)], hari)
-    return None
+    return parse_id_date(text)
 
 
 def is_our_org(name: str | None) -> bool:

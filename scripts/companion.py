@@ -75,7 +75,7 @@ def cmd_map(path: Path, pdf: str | None = None) -> int:
 
     src = Path(pdf) if pdf else _find_source_pdf(result.get("document_name") or "")
     try:
-        payload = build_companion_payload(result, src)
+        payload = build_companion_payload(result, src, strict=False)
     except ValueError as e:
         print(f"Galat: {e}")
         return 1

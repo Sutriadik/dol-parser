@@ -14,12 +14,13 @@ Perbaikan terhadap grounding_linker lama:
 import re
 from difflib import SequenceMatcher
 
-from app.extractors.deterministic.dates import find_dates, parse_id_date
+from app.extractors.deterministic.dates import find_dates, is_pure_date_query, parse_id_date
 from app.extractors.deterministic.numbers import numbers_in_text, parse_id_number
 
-_TANGGAL_ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TERBILANG_KURUNG = re.compile(r"(\d)\s*\(\s*[A-Za-z][A-Za-z\s]*\)")
-_NUMERIC_QUERY = re.compile(r"^(?:Rp\.?\s*)?[\d][\d.,\s]*(?:,-)?$", re.IGNORECASE)
+_NUMERIC_QUERY = re.compile(
+    r"^(?:(?:Rp\.?|IDR)\s*)?[\d][\d.,\s]*(?:,-)?(?:\s*(?:Rp\.?|IDR))?$", re.IGNORECASE
+)
 
 
 def _tokenize(text: str) -> list[str]:
@@ -169,10 +170,10 @@ def calculate_match_confidence(
         0.80, min(1.0, ocr_confidence if ocr_confidence and ocr_confidence > 0 else 0.95)
     )
 
-    # Sebelum jalur angka: "2026-06-29" lolos is_numeric_query dan tidak pernah cocok dengan
-    # dokumen yang menulis "29 Juni 2026" (kasus nyata: Tanggal Negosiasi benar tapi
-    # UNSUPPORTED). Cocok hanya bila nilai tanggalnya sama persis.
-    if _TANGGAL_ISO.fullmatch(query.strip()):
+    # Sebelum jalur angka: tanggal murni ("2026-06-29" / "23 Juli 2026") tidak boleh lolos ke
+    # _number_match atau pencocokan teks fuzzy terhadap tanggal lain (mis. "25 Juli 2026"
+    # ke "21 Juli 2026"). Cocok hanya bila nilai tanggalnya sama persis (termasuk ejaan kata).
+    if is_pure_date_query(query):
         dicari = parse_id_date(query)
         if dicari and dicari in find_dates(item_text):
             return round(0.95 * ocr_factor, 3), "date_match"

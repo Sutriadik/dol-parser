@@ -70,8 +70,9 @@ def _is_numeric_cell(cell: str) -> bool:
     c = cell.strip()
     if not c:
         return False
-    # Bersihkan Rp, titik ribuan, koma desimal, persen, dash
+    # Bersihkan Rp/IDR/$ di awal atau belakang, spasi, dan persen/dash
     c_clean = re.sub(r"^(?:Rp\.?|IDR|\$)\s*", "", c, flags=re.IGNORECASE)
+    c_clean = re.sub(r"\s*(?:Rp\.?|IDR|\$)$", "", c_clean, flags=re.IGNORECASE)
     c_clean = c_clean.rstrip("%-–—").strip()
     # Cocokkan angka integer / float / currency berformat (misal 150.000.000,00 atau 12 atau 11%)
     return bool(re.match(r"^-?\d+(?:[\.,]\d+)*$", c_clean))
@@ -124,6 +125,33 @@ def _determine_column_alignment(col_cells: list[str], header_text: str = "") -> 
     return "left"
 
 
+_SATUAN_TEKNIS_AWAL = {
+    "ports",
+    "cores",
+    "watts",
+    "bytes",
+    "months",
+    "years",
+    "slots",
+    "channel",
+    "channels",
+    "meter",
+    "meters",
+    "hertz",
+    "inches",
+    "volts",
+    "amps",
+    "pairs",
+    "lines",
+}
+
+
+def _pisah_nomor_menempel(m: re.Match) -> str:
+    if m.group(2).lower() in _SATUAN_TEKNIS_AWAL:
+        return m.group(0)
+    return f"{m.group(1)}. {m.group(2)}"
+
+
 def _clean_cell_content(cell: str) -> str:
     """Membersihkan isi sel dan meng-escape karakter pipa markdown."""
     c = str(cell).strip()
@@ -131,9 +159,10 @@ def _clean_cell_content(cell: str) -> str:
     # Escape pipe char jika tidak di-escape
     c = re.sub(r"(?<!\\)\|", r"\|", c)
 
-    # Perbaiki typo nomor menempel di awal kata seperti '1Penyediaan' -> '1. Penyediaan', '2Cpanel'
-    # -> '2. Cpanel', '3SSL' -> '3. SSL', '4APJII' -> '4. APJII'
-    c = re.sub(r"^(\d{1,2})([A-Za-z])", r"\1. \2", c)
+    # Pisahkan nomor urut yang menempel di awal kata panjang ('1Penyediaan' -> '1. Penyediaan'),
+    # tetapi biarkan SKU / spesifikasi teknis singkat seperti '64GB', '8SFF', '74PST', '75W',
+    # '10TB', '2U', atau '24Ports' tetap utuh.
+    c = re.sub(r"^(\d{1,2})([A-Z][a-z]{4,})", _pisah_nomor_menempel, c)
 
     # Perbaiki kata satuan/waktu menempel ke angka: "Paket12" -> "Paket 12"
     c = re.sub(r"\b(Paket|Bulan|Tahun|Hari|Item|pkt|Pkt)(\d+)\b", r"\1 \2", c)

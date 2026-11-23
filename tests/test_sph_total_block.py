@@ -117,6 +117,9 @@ def test_nominal_tidak_ditemukan_di_dokumen_tidak_lolos_pass():
         "Persentase PPN": "11%",
         "Nilai PPN": 57_156_000,
         "Grand Total": 576_756_000,
+        "Daftar Penawaran Harga": [
+            {"Volume / Qty": 1, "Harga Satuan": 519_600_000, "Total Harga": 519_600_000}
+        ],
     }
     report = validate_sph(data)
     assert report.status == "pass"  # aritmetika memang konsisten

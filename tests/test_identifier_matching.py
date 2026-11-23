@@ -652,3 +652,95 @@ def test_angka_lain_tidak_ikut_cocok_karena_terbilang_dibuang():
 )
 def test_label_kop_di_depan_nama_pekerjaan_dibuang(masuk, harap):
     assert bersihkan_nama_pekerjaan(masuk) == harap
+
+
+def test_identifier_match_ocr_tolerant_wajib_review_tidak_auto_accepted():
+    from app.evidence.locator import build_field_evidence
+    from app.schemas.evidence import FieldStatus
+
+    ir = _ir_sederhana(["Nomor : K. TEL.012345/HK.810/T1R-OD000000/2025"])
+    bukti = {
+        e.field: e
+        for e in build_field_evidence(
+            {"Nomor Kontrak Kerja": "K.TEL.012345/HK.810/T1R-0D000000/2025"}, ir
+        )
+    }
+    ev = bukti["Nomor Kontrak Kerja"]
+    assert ev.match_type == "identifier_match_ocr_tolerant"
+    assert ev.status == FieldStatus.REVIEW_REQUIRED
+
+
+def test_nomor_pasal_dilewati_grounding():
+    from app.evidence.locator import build_field_evidence
+
+    ir = _ir_sederhana(["## PASAL 1 LINGKUP PEKERJAAN", "Garansi selama 1 tahun."])
+    bukti = {
+        e.field: e
+        for e in build_field_evidence(
+            {
+                "Daftar Pasal Kontrak": [{"Nomor Pasal": "1", "Judul Pasal": "LINGKUP PEKERJAAN"}],
+                "Klausul Jaminan": {
+                    "Nomor Pasal": "10",
+                    "Uraian Jaminan": "Garansi selama 1 tahun",
+                },
+            },
+            ir,
+        )
+    }
+    assert "Daftar Pasal Kontrak[0].Nomor Pasal" not in bukti
+    assert "Klausul Jaminan.Nomor Pasal" not in bukti
+    assert "Daftar Pasal Kontrak[0].Judul Pasal" in bukti
+
+
+def test_volume_tabel_1_2_digit_cocok_baris_sendiri_dan_tolak_kolom_no():
+    from app.evidence.locator import build_field_evidence
+    from app.schemas.evidence import FieldStatus
+
+    tabel = (
+        "| No. | Uraian Barang/Pekerjaan | Vol | Sat | Harga Satuan (Rp) | Jumlah Harga (Rp) |\n"
+        "|:---:|:---|---:|:---:|---:|---:|\n"
+        "| 1 | Lisensi Add-on Storage Contoh | 10 | paket | 1.000.000 | 10.000.000 |\n"
+    )
+    ir = _ir_sederhana([tabel])
+
+    ok = {
+        e.field: e
+        for e in build_field_evidence(
+            {
+                "List Item/Barang": [
+                    {
+                        "Deskripsi Item/Barang/Pekerjaan": "Lisensi Add-on Storage Contoh",
+                        "volume": 10.0,
+                    }
+                ]
+            },
+            ir,
+        )
+    }
+    assert ok["List Item/Barang[0].volume"].status == FieldStatus.AUTO_VERIFIED
+
+    salah = {
+        e.field: e
+        for e in build_field_evidence(
+            {
+                "List Item/Barang": [
+                    {
+                        "Deskripsi Item/Barang/Pekerjaan": "Lisensi Add-on Storage Contoh",
+                        "volume": 1.0,
+                    }
+                ]
+            },
+            ir,
+        )
+    }
+    assert salah["List Item/Barang[0].volume"].status == FieldStatus.UNSUPPORTED
+
+
+def test_tanggal_teks_cocok_ejaan_kata_dan_tolak_tanggal_berbeda():
+    teks = (
+        "Pada hari ini KAMIS Tanggal DUA PULUH TIGA Bulan JULI Tahun DUA RIBU DUA PULUH ENAM "
+        "setelah klarifikasi harga tanggal 21 Juli 2026."
+    )
+    skor, jenis = calculate_match_confidence("23 Juli 2026", teks)
+    assert jenis == "date_match" and skor >= 0.9
+    assert calculate_match_confidence("25 Juli 2026", teks) == (0.0, None)
