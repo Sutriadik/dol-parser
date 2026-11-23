@@ -824,3 +824,52 @@ def test_field_di_antrean_pm_selalu_punya_alasan_status():
     assert fields["Tanggal Mulai"]["status_reason"]
     assert "OCR kedua" in fields["Tanggal Selesai"]["status_reason"]
     assert fields["Total Harga Pekerjaan"]["status_reason"] is None
+
+
+def test_lampiran_wajib_mendapat_pasal_rujukan_dari_markdown():
+    kutipan_ayat = "(2) Berita Acara Uji Terima (BAUT) dan sertifikat aktivasi wajib dilampirkan."
+    kutipan_tanpa_ayat = "Surat Garansi Resmi dan daftar serial number diserahkan bersama BAST."
+
+    raw = _sample_contract_extraction()
+    raw["data"]["Syarat Lampiran Wajib BAST"] = ["BAUT & Sertifikat Aktivasi", "Surat Garansi"]
+    raw["evidence"] = [
+        {
+            "field": "Syarat Lampiran Wajib BAST[0]",
+            "value": "BAUT & Sertifikat Aktivasi",
+            "page": 4,
+            "evidence_text": kutipan_ayat,
+            "evidence_score": 0.9,
+            "status": "AUTO_VERIFIED",
+        },
+        {
+            "field": "Syarat Lampiran Wajib BAST[1]",
+            "value": "Surat Garansi",
+            "page": 5,
+            "evidence_text": kutipan_tanpa_ayat,
+            "evidence_score": 0.9,
+            "status": "AUTO_VERIFIED",
+        },
+    ]
+    raw["markdown"] = (
+        f"## PASAL 10 CARA PENYERAHAN\n- {kutipan_ayat}\n"
+        f"## PASAL 11 GARANSI\n- {kutipan_tanpa_ayat}\n"
+    )
+    lampiran = [
+        r
+        for r in map_contract(raw)["contract_requirement"]
+        if r["requirement_type"] == "lampiran_wajib"
+    ]
+    assert [r["clause_ref"] for r in lampiran] == ["Pasal 10 ayat (2)", "Pasal 11"]
+
+    # Ambigu (muncul identik di dua pasal) atau tanpa heading pasal -> None (tidak menebak).
+    raw_ambigu = dict(raw)
+    raw_ambigu["markdown"] = (
+        f"## PASAL 8 CARA PEMBAYARAN\n- {kutipan_ayat}\n"
+        f"## PASAL 10 SERAH TERIMA\n- {kutipan_ayat}\n"
+    )
+    lampiran_ambigu = [
+        r
+        for r in map_contract(raw_ambigu)["contract_requirement"]
+        if r["requirement_type"] == "lampiran_wajib"
+    ]
+    assert [r["clause_ref"] for r in lampiran_ambigu] == [None, None]

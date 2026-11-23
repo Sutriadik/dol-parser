@@ -744,3 +744,31 @@ def test_tanggal_teks_cocok_ejaan_kata_dan_tolak_tanggal_berbeda():
     skor, jenis = calculate_match_confidence("23 Juli 2026", teks)
     assert jenis == "date_match" and skor >= 0.9
     assert calculate_match_confidence("25 Juli 2026", teks) == (0.0, None)
+
+
+def test_klausul_serah_terima_diparafrasekan_wajib_review_tidak_auto_accepted():
+    from app.evidence.locator import build_field_evidence
+    from app.schemas.evidence import FieldStatus
+
+    persis = "Berita Acara Uji Terima wajib ditandatangani kedua pihak sebelum BAST terbit."
+    ir = _ir_sederhana([persis])
+    parafrase = "Berita Acara Uji Terima wajib ditandatangani oleh kedua pihak sebelum BAST terbit"
+    bukti = {
+        e.field: e
+        for e in build_field_evidence(
+            {
+                "Syarat Serah Terima": [
+                    {"Nomor Pasal": "Pasal 8", "Isi Klausul": parafrase},
+                    {"Nomor Pasal": "Pasal 8", "Isi Klausul": persis},
+                ]
+            },
+            ir,
+        )
+    }
+    ev_parafrase = bukti["Syarat Serah Terima[0].Isi Klausul"]
+    assert ev_parafrase.match_type == "semantic_token_match"
+    assert ev_parafrase.evidence_score >= 0.80
+    assert ev_parafrase.status == FieldStatus.REVIEW_REQUIRED
+
+    ev_persis = bukti["Syarat Serah Terima[1].Isi Klausul"]
+    assert ev_persis.status == FieldStatus.AUTO_VERIFIED

@@ -444,3 +444,39 @@ def test_form_keputusan_dibagikan_dengan_isian_dari_url():
     assert tombol["formula_raw"].count("http://uji/nc/form/u-1?") == 1
     assert "{Nama Field}" in tombol["formula_raw"]  # nama teknis sudah diganti judul skema
     assert "&Hasil+Ekstraksi=" in tombol["formula_raw"]
+
+
+def test_tampilan_klausul_wajib_dicek_dan_syarat_kontrak():
+    from scripts import nocodb_setup as ns
+
+    assert ns._BAGIAN_KLAUSUL in ns._RUMUS_BAGIAN
+    for prefiks in ("Syarat Serah Terima", "Syarat Lampiran Wajib BAST", "Klausul Jaminan"):
+        assert prefiks in ns._RUMUS_BAGIAN
+
+    catatan = _siapkan()
+
+    vid_klausul = _tampilan(catatan, "Klausul Wajib Dicek")["id"]
+    assert catatan["filters"][vid_klausul] == [
+        {
+            "fk_column_id": "extracted_field.v.Bagian",
+            "comparison_op": "eq",
+            "value": ns._BAGIAN_KLAUSUL,
+        }
+    ]
+    assert "extracted_field.link.document" in catatan["kelompok"][vid_klausul]
+    assert vid_klausul in catatan["kunci"]
+    assert catatan["kolom_view"][vid_klausul]["extracted_field.system_status"]["show"] is True
+    assert catatan["kolom_view"][vid_klausul]["extracted_field.v.Putuskan"]["show"] is True
+
+    vid_syarat = _tampilan(catatan, "Syarat & Klausul Kontrak")["id"]
+    assert "contract_requirement.link.contract" in catatan["kelompok"][vid_syarat]
+    assert vid_syarat in catatan["kunci"]
+    kolom_syarat = catatan["kolom_view"][vid_syarat]
+    for col in (
+        "contract_requirement.requirement_type",
+        "contract_requirement.clause_ref",
+        "contract_requirement.requirement_text",
+        "contract_requirement.evidence_page",
+        "contract_requirement.evidence_quote",
+    ):
+        assert kolom_syarat[col]["show"] is True

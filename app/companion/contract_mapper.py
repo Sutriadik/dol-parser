@@ -35,6 +35,7 @@ from app.companion.common import (
     parse_indonesian_date,
     txt,
 )
+from app.evidence.matcher import canon
 from dol_schema import SCHEMA_VERSION
 
 _SEBUTAN = {"Pihak Pertama": "PIHAK PERTAMA", "Pihak Kedua": "PIHAK KEDUA"}
@@ -116,6 +117,41 @@ def _jenis_syarat_serah_terima(teks: str) -> str:
     if _PARSIAL.search(teks) and not _LARANGAN.search(teks):
         return "boleh_parsial"
     return "syarat_serah_terima"
+
+
+def _cari_pasal_rujukan(markdown: str, kutipan: str | None) -> str | None:
+    """
+    Cari nomor pasal (dan ayat bila ada) di markdown tempat kutipan lampiran wajib berada.
+    Mengembalikan nilai hanya bila tepat satu rujukan cocok; bila nol atau ambigu -> None.
+    """
+    if not markdown or not kutipan:
+        return None
+    target = canon(kutipan)
+    if len(target) < 12:
+        return None
+    potongan = target[:80]
+    pasal: str | None = None
+    temuan: list[str] = []
+    for baris in markdown.splitlines():
+        s = baris.strip()
+        if not s:
+            continue
+        if s.startswith("#"):
+            m = re.match(r"^#+\s*[*_]*pasal\s+(\d+)\b", s, re.I)
+            pasal = m.group(1) if m else None
+            continue
+        if not pasal:
+            continue
+        teks_baris = re.sub(r"^[-*]\s+", "", s)
+        bc = canon(teks_baris)
+        if not bc:
+            continue
+        if potongan in bc or (len(bc) >= 20 and bc in target):
+            m_ayat = re.match(r"^\((\d+)\)", teks_baris)
+            rujukan = f"Pasal {pasal} ayat ({m_ayat.group(1)})" if m_ayat else f"Pasal {pasal}"
+            temuan.append(rujukan)
+    unik = list(dict.fromkeys(temuan))
+    return unik[0] if len(unik) == 1 else None
 
 
 def _jangka_waktu(teks: str | None):
@@ -227,19 +263,22 @@ def map_contract(
     # line_no = indeks mentah + 1, sama dengan "Syarat Lampiran Wajib BAST[i]" di Hasil
     # Ekstraksi -- generator mencari keputusan PM lewat indeks itu.
     requirements = []
+    markdown = result.get("markdown") or ""
     for i, mentah in enumerate(lampiran_mentah):
         teks = txt(mentah)
         if not teks:
             continue
         ev = evidence_for(result, f"Syarat Lampiran Wajib BAST[{i}]") or {}
+        kutipan = txt(ev.get("evidence_text"))
         requirements.append(
             {
                 "_contract_ref": doc_key,
                 "line_no": i + 1,
                 "requirement_type": "lampiran_wajib",
                 "requirement_text": teks,
+                "clause_ref": _cari_pasal_rujukan(markdown, kutipan),
                 "evidence_page": ev.get("page"),
-                "evidence_quote": txt(ev.get("evidence_text")),
+                "evidence_quote": kutipan,
             }
         )
 

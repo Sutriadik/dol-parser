@@ -387,17 +387,24 @@ _RUMUS_FIELD = (
     f'REPLACE({_NF}, ".", " · ")))'
 )
 # Bagian dokumen tempat field berada; angka di depan menjaga urutan kelompok di layar.
+_BAGIAN_KLAUSUL = "6 · Klausul serah terima"
+_KLAUSUL = (
+    f'OR(LEFT({_NF}, 19) == "Syarat Serah Terima", '
+    f'LEFT({_NF}, 26) == "Syarat Lampiran Wajib BAST", '
+    f'LEFT({_NF}, 15) == "Klausul Jaminan")'
+)
 _L = f"LOWER({_NF})"
 _RUMUS_BAGIAN = (
     f'IF(LEFT({_NF}, 13) == "Pihak Pertama", "2 · Pihak Pertama", '
     f'IF(LEFT({_NF}, 11) == "Pihak Kedua", "3 · Pihak Kedua", '
     f'IF(OR(LEFT({_NF}, 6) == "Vendor", LEFT({_NF}, 12) == "Tujuan Surat"), "2 · Pihak", '
     f'IF({_ITEM}, "5 · Rincian harga", '
-    f'IF(SEARCH({_NF}, "[") > 0, "7 · Daftar lain", '
+    f'IF({_KLAUSUL}, "{_BAGIAN_KLAUSUL}", '
+    f'IF(SEARCH({_NF}, "[") > 0, "8 · Daftar lain", '
     f'IF(OR(SEARCH({_L}, "total") > 0, SEARCH({_L}, "ppn") > 0, SEARCH({_L}, "terbilang") > 0), '
     f'"4 · Nilai dan pajak", '
-    f'IF(OR(SEARCH({_L}, "bank") > 0, SEARCH({_L}, "rekening") > 0), "6 · Rekening", '
-    f'"1 · Data utama")))))))'
+    f'IF(OR(SEARCH({_L}, "bank") > 0, SEARCH({_L}, "rekening") > 0), "7 · Rekening", '
+    f'"1 · Data utama"))))))))'
 )
 _ST = "{{system_status}}"
 _RUMUS_BERISIKO = (
@@ -624,6 +631,17 @@ TAMPILAN_PM: list[dict] = [
         "kunci": True,
     },
     {
+        # Briefing hlm. 11, 14, 20: klausul kontrak wajib dikonfirmasi PM per field,
+        # apa pun status buktinya (tidak cukup hanya lewat Antrean PM yang menyaring risiko).
+        "tabel": "extracted_field",
+        "judul": "Klausul Wajib Dicek",
+        "kolom": _KOLOM_ANTREAN,
+        "filter": [("Bagian", "eq", _BAGIAN_KLAUSUL)],
+        "kelompok": ["document_id"],
+        "urut": [("evidence_page", "asc"), ("field_path", "asc")],
+        "kunci": True,
+    },
+    {
         "tabel": "extracted_field",
         "judul": "Semua Field per Dokumen",
         "kolom": _KOLOM_ANTREAN,
@@ -653,6 +671,24 @@ TAMPILAN_PM: list[dict] = [
         "tabel": "contract_item",
         "judul": "Verifikasi Kontrak per Baris",
         "kolom": ["contract_id", *_KOLOM_RINCIAN],
+        "kelompok": ["contract_id"],
+        "urut": [("line_no", "asc")],
+        "kunci": True,
+    },
+    {
+        # Ringkasan klausul serah terima, boleh parsial, dan lampiran wajib BAST per kontrak,
+        # lengkap dengan pasal rujukan, halaman, dan kutipan (briefing hlm. 11 & 14).
+        "tabel": "contract_requirement",
+        "judul": "Syarat & Klausul Kontrak",
+        "kolom": [
+            "contract_id",
+            "line_no",
+            "requirement_type",
+            "clause_ref",
+            "requirement_text",
+            "evidence_page",
+            "evidence_quote",
+        ],
         "kelompok": ["contract_id"],
         "urut": [("line_no", "asc")],
         "kunci": True,

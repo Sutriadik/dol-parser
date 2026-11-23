@@ -625,6 +625,23 @@ def test_serah_terima_bertahap_dilengkapi_dari_pasal_serah_terima():
     assert _rapikan(markdown) == [("Pasal 8 ayat (2)", ayat)]
 
 
+def test_kalimat_penugasan_lingkup_dibuang_dari_syarat_serah_terima():
+    lingkup = (
+        "PIHAK PERTAMA menyerahkan Pengadaan Add-On Contoh kepada PIHAK KEDUA, "
+        "sebagaimana PIHAK KEDUA menerima penyerahan pekerjaan tersebut dari PIHAK PERTAMA."
+    )
+    syarat_asli = (
+        "PIHAK KEDUA menerima penyerahan pekerjaan setelah uji terima (BAUT) "
+        "dinyatakan lengkap dengan BAST."
+    )
+    hasil = _rapikan(
+        "",
+        {"Nomor Pasal": "Pasal 2 ayat (1)", "Isi Klausul": lingkup},
+        {"Nomor Pasal": "Pasal 8 ayat (2)", "Isi Klausul": syarat_asli},
+    )
+    assert hasil == [("Pasal 8 ayat (2)", syarat_asli)]
+
+
 # Salinan contoh prompt. Kasus nyata (SPH BUT ke yayasan): Tujuan Surat terisi "Kepala Bagian
 # Umum Dinas Contoh Kota Semarang" -- persis contoh SPH di prompt, tidak ada di dokumen.
 from app.extractors.reconcile import buang_salinan_contoh  # noqa: E402

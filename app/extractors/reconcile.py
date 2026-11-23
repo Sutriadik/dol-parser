@@ -508,6 +508,19 @@ _TOPIK_SERAH = re.compile(
 # Syarat pembayaran tempatnya Ketentuan Pembayaran. Kasus nyata: "Pembayaran akan dilakukan
 # setelah pekerjaan selesai dibuktikan dengan BERITA ACARA SERAH TERIMA".
 _TAGIHAN = re.compile(r"pembayaran|penagihan|ditagihkan|tagihan|invoice|k[uw]itansi|faktur", re.I)
+# Kalimat lingkup/penugasan kerja di pasal awal kontrak ("PIHAK PERTAMA menyerahkan Pengadaan
+# ... kepada PIHAK KEDUA, sebagaimana PIHAK KEDUA menerima penyerahan pekerjaan...") hanya
+# memakai kata "menyerahkan"/"penyerahan" dan tidak mengatur mekanisme serah terima / BAST.
+_PENUGASAN_LINGKUP = re.compile(
+    r"\b(?:penyerahan\s+pengadaan|menerima\s+penyerahan\s+(?:pekerjaan|pengadaan)"
+    r"|menyerahkan\s+(?:pengadaan|pekerjaan)\b[^\n]{0,80}\bkepada\s+pihak\s+kedua)\b",
+    re.I,
+)
+_BUKTI_SERAH_KUAT = re.compile(
+    r"serah\s*terima|berita\s+acara|\bba(?:st|ut|rd|pp|pl|pb)\b"
+    r"|uji\s+terima|pemeriksaan|\bparsial\b|\bbertahap\b",
+    re.I,
+)
 _PASAL = re.compile(r"^#+\s*pasal\s+(\d+)\b", re.I)
 _JUDUL_SERAH = re.compile(r"pemeriksaan|penerimaan|serah\s*terima|uji\s*terima", re.I)
 _AYAT = re.compile(r"^\((\d+)\)")
@@ -564,7 +577,10 @@ def rapikan_syarat_serah_terima(ext: BaseModel, markdown_text: str) -> None:
     """
     klausul = []
     for k in ext.syarat_serah_terima or []:
-        if not _TOPIK_SERAH.search(k.isi_klausul) or _TAGIHAN.search(k.isi_klausul):
+        penugasan = _PENUGASAN_LINGKUP.search(k.isi_klausul) and not _BUKTI_SERAH_KUAT.search(
+            k.isi_klausul
+        )
+        if not _TOPIK_SERAH.search(k.isi_klausul) or _TAGIHAN.search(k.isi_klausul) or penugasan:
             logger.info(f"Syarat Serah Terima dibuang: {k.isi_klausul[:80]}")
             continue
         klausul.append(k)

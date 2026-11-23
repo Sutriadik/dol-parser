@@ -299,6 +299,10 @@ def build_field_evidence(
             # Toleransi O/0, I/1, S/5, B/8 cukup menautkan bukti, tetapi wajib dicek PM --
             # tanpa cabang ini skor 0,92*0,90=0,828 >= 0,80 tetap lolos sebagai AUTO_ACCEPTED.
             status = FieldStatus.REVIEW_REQUIRED
+        elif path.startswith("Syarat Serah Terima[") and match.match_type not in STRONG_MATCH_TYPES:
+            # Klausul yang diparafrasekan LLM (semantic_token_match) wajib ditinjau PM --
+            # satu kata yang bergeser bisa membalik syarat serah terima.
+            status = FieldStatus.REVIEW_REQUIRED
         elif match.score >= 0.80:
             status = FieldStatus.AUTO_ACCEPTED
         else:
