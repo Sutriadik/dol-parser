@@ -62,9 +62,11 @@ from app.extractors.reconcile import (  # noqa: F401
     perusahaan_sama,
     prefer_confirmed_amount,
     rapikan_dokumen_pendukung,
+    rapikan_syarat_serah_terima,
     reconcile_bast_items,
     reconcile_items,
     sanitize_sph_totals,
+    saring_syarat_lampiran_bast,
 )
 from app.logger import logger
 from app.parsers.table_extractor import (
@@ -73,7 +75,11 @@ from app.parsers.table_extractor import (
     extract_tables_from_markdown,
 )
 from app.schemas.bast import BASTExtractionSchema, BASTItemDetail
-from app.schemas.contract import ContractExtractionSchema, ItemBarangPekerjaan
+from app.schemas.contract import (
+    ContractExtractionSchema,
+    ItemBarangPekerjaan,
+    KlausulSerahTerimaDetail,
+)
 from app.schemas.sph import SPHExtractionSchema, SPHItemDetail
 from app.services.context_analyzer import ContextAnalyzer
 
@@ -92,9 +98,14 @@ DETERMINISTIC_FIELDS = (
     "Tanggal Surat Permintaan Dirujuk",
     "Keterangan PPN",  # reconcile.lengkapi_keterangan_ppn
 )
+# Field LLM yang diisi panggilan tersendiri SETELAH alur utama (_lengkapi_syarat_serah_terima).
+# Dibuang dari skema pass-1 dan dari hitungan null supaya masukan pass-1, targeted scan, dan
+# retry tetap sama persis dengan sebelum field ini ada: perubahan prompt pernah menggeser
+# field yang tidak berhubungan (4 Okt 2026, lihat AGENTS.md).
+PANGGILAN_TERSENDIRI = ("Syarat Serah Terima",)
 # Field deterministik tidak boleh ikut menghitung rasio null. Kalau ikut, `items` yang masih
 # kosong saat pass-1 akan memicu retry yang tidak perlu.
-NULL_COUNT_SKIP = set(DETERMINISTIC_FIELDS)
+NULL_COUNT_SKIP = set(DETERMINISTIC_FIELDS) | set(PANGGILAN_TERSENDIRI)
 CHARS_PER_TOKEN = 3.0  # estimasi kasar untuk teks Indonesia pada tokenizer Qwen
 
 
@@ -411,6 +422,78 @@ class OllamaExtractor:
         ]
         return self._run_targeted_groups(system_prompt, doc_text, null_fields, groups)
 
+    # Grup targeted untuk "Syarat Serah Terima", tapi dijalankan sendiri, bukan lewat
+    # _run_targeted_groups: field ini selalu kosong sebelum panggilannya, jadi sebagai anggota
+    # grup "WAKTU ... BAST" ia akan memicu grup itu di setiap dokumen dan mengubah template
+    # gabungan targeted untuk field lain (lihat PANGGILAN_TERSENDIRI).
+    SERAH_TERIMA_GROUP = {
+        "intro": "Berikut pasal PEMERIKSAAN, PENERIMAAN, dan SERAH TERIMA pekerjaan dari dokumen kontrak:",
+        "task": "Tugas: Ekstrak Syarat Serah Terima (array), yaitu setiap ayat atau butir yang mengatur pemeriksaan, uji terima, dan serah terima hasil pekerjaan: berita acara yang menjadi dasar terbitnya BAST (misal BAUT, BARD, BAPP) beserta pejabat penandatangannya, dan ketentuan boleh tidaknya serah terima dilakukan sebagian atau bertahap (parsial). "
+        "Satu ayat atau butir = satu elemen. Isi Klausul disalin utuh dari dokumen. Nomor Pasal = nomor pasal beserta ayatnya, atau nomor butir, persis seperti tertulis. "
+        "Jangan masukkan syarat pembayaran, penagihan, atau lampiran surat tagihan.",
+        "template": '{"Syarat Serah Terima": [{"Nomor Pasal": "...", "Isi Klausul": "..."}]}',
+    }
+
+    def _lengkapi_syarat_serah_terima(self, extracted: ContractExtractionSchema) -> None:
+        """
+        Satu panggilan setelah alur utama, dengan prefix dokumen yang sama (KV-cache kena,
+        biayanya hanya decode). Hanya mengisi Syarat Serah Terima; field lain tidak disentuh.
+        Best-effort seperti targeted scan: gagal berarti field ini kosong, dokumen tetap jalan.
+        """
+        if not self._doc_text:
+            return
+        g = self.SERAH_TERIMA_GROUP
+        task = (
+            f"{g['intro']}\n{g['task']}\n"
+            f"Jika tidak ada di dokumen, isi null. Keluarkan JSON:\n{g['template']}"
+        )
+        # Skema format, bukan "json" bebas: grammar memotong teks yang berulang tanpa henti
+        # (lihat cap_string_lengths), dan maxItems membatasi daftar yang terus diulang.
+        fmt = cap_string_lengths(
+            {
+                "type": "object",
+                "properties": {
+                    "Syarat Serah Terima": {
+                        "type": "array",
+                        "items": KlausulSerahTerimaDetail.model_json_schema(),
+                        "maxItems": 15,
+                    }
+                },
+                "required": ["Syarat Serah Terima"],
+            }
+        )
+        try:
+            content = self._chat(
+                self._doc_first_messages(self._system_prompt, self._doc_text, task), fmt=fmt
+            )
+            rows = json.loads(content).get("Syarat Serah Terima") or []
+        except Exception as e:
+            logger.warning(f"Syarat Serah Terima tidak terbaca, dikosongkan: {e}")
+            return
+
+        klausul, dilihat = [], set()
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                k = KlausulSerahTerimaDetail.model_validate(row)
+            except ValidationError:
+                continue
+            # is_placeholder tidak dipakai untuk Isi Klausul: ia mencocokkan potongan kalimat
+            # ("tidak ada", "tidak ditemukan"), yang wajar muncul di dalam klausul sungguhan.
+            teks = k.isi_klausul.strip()
+            if not teks.strip(".- ") or teks.lower() in ("null", "none"):
+                continue
+            # Halaman yang terpindai dua kali (lampiran berulang) membuat LLM menyalin klausul
+            # yang sama dua kali.
+            if teks.lower() in dilihat:
+                continue
+            dilihat.add(teks.lower())
+            k.isi_klausul = teks
+            if is_placeholder(k.nomor_pasal) or not (k.nomor_pasal or "").strip(".- "):
+                k.nomor_pasal = None
+            klausul.append(k)
+        extracted.syarat_serah_terima = klausul or None
+        logger.info(f"Syarat Serah Terima: {len(klausul)} klausul")
+
     def _extract_targeted_sph_clauses(
         self, system_prompt: str, doc_text: str, null_fields: list[str]
     ) -> dict[str, Any]:
@@ -533,7 +616,7 @@ class OllamaExtractor:
                 doc_text,
                 "Ekstrak seluruh informasi sesuai schema JSON.",
                 schema_class,
-                drop_fields=DETERMINISTIC_FIELDS,
+                drop_fields=DETERMINISTIC_FIELDS + PANGGILAN_TERSENDIRI,
             )
         except ValidationError as e:
             # JSON pass 1 rusak (mis. terpotong karena kuota token habis). Jangan gagalkan
@@ -750,6 +833,9 @@ class OllamaExtractor:
         )
         lengkapi_keterangan_ppn(extracted, markdown_text, "persentase_ppn")
         rapikan_dokumen_pendukung(extracted)
+        saring_syarat_lampiran_bast(extracted)
+        self._lengkapi_syarat_serah_terima(extracted)
+        rapikan_syarat_serah_terima(extracted, markdown_text)
 
         self._reconcile_parties(extracted, markdown_text, penerima_surat_pihak_kedua=True)
 

@@ -82,6 +82,20 @@ class KlausulJaminanDetail(BaseModel):
     )
 
 
+class KlausulSerahTerimaDetail(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    nomor_pasal: str | None = Field(
+        None,
+        alias="Nomor Pasal",
+        description="Nomor pasal beserta ayatnya, atau nomor butir, tempat klausul ini tertulis",
+    )
+    isi_klausul: str = Field(
+        ...,
+        alias="Isi Klausul",
+        description="Kalimat klausul seperti tertulis di dokumen",
+    )
+
+
 class ItemBarangPekerjaan(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     nomor_item: str | None = Field(
@@ -287,6 +301,15 @@ class ContractExtractionSchema(BaseModel):
         None,
         alias="Syarat Lampiran Wajib BAST",
         description="Dokumen yang wajib disertakan saat BAST",
+    )
+    # Diisi panggilan LLM tersendiri setelah alur utama, bukan oleh pass-1 (lihat
+    # PANGGILAN_TERSENDIRI di app/extractors/ollama_client.py), lalu dilengkapi dari teks
+    # dokumen (reconcile.rapikan_syarat_serah_terima). Ini pengisian formulir, bukan review
+    # kontrak (briefing hlm. 11): satu ayat satu baris, tanpa tafsir tenggat.
+    syarat_serah_terima: list[KlausulSerahTerimaDetail] | None = Field(
+        None,
+        alias="Syarat Serah Terima",
+        description="Ayat atau butir yang mengatur pemeriksaan, uji terima, dan serah terima pekerjaan, termasuk boleh tidaknya serah terima sebagian (parsial)",
     )
     dokumen_pendukung: list[DokumenPendukungDetail] | None = Field(
         None,

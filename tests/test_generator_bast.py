@@ -219,6 +219,24 @@ def test_draf_lengkap_dari_nilai_terkonfirmasi():
     assert draf["lampiran_wajib"] == ["Surat Jalan / Delivery Order", "Berita Acara Uji Terima"]
 
 
+def test_syarat_serah_terima_tidak_masuk_lampiran_draf():
+    """Baris syarat_serah_terima/boleh_parsial bukan lampiran BAST, dan tidak menunggu
+    konfirmasi PM untuk menyusun draf: perilaku generator sama dengan sebelum baris itu ada."""
+    kontrak, pihak, rincian, syarat = _kontrak_dari_db()
+    tambahan = [
+        {"line_no": 101, "requirement_type": "syarat_serah_terima", "requirement_text": "BAUT"},
+        {"line_no": 102, "requirement_type": "boleh_parsial", "requirement_text": "bertahap"},
+    ]
+    v, kw = _semua_dikonfirmasi(), {"kota": "Kota Contoh", "tanggal_serah_terima": "2026-02-15"}
+    tanpa = susun_draf_bast(kontrak, pihak, rincian, syarat, v, **kw)
+    dengan = susun_draf_bast(kontrak, pihak, rincian, syarat + tambahan, v, **kw)
+    assert dengan == tanpa and dengan[1] == []
+    assert dengan[0]["lampiran_wajib"] == [
+        "Surat Jalan / Delivery Order",
+        "Berita Acara Uji Terima",
+    ]
+
+
 def test_koreksi_pm_yang_dipakai_bukan_nilai_sistem():
     v = _semua_dikonfirmasi()
     v["Nomor Kontrak Kerja"] = "123/00/XYZ-01/BUT/2026-REV"  # PM mengoreksi

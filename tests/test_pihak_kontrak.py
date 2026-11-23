@@ -11,6 +11,7 @@ Nilai di sini rekaan.
 
 from types import SimpleNamespace
 
+from app.extractors import ollama_client as oc
 from app.extractors.ollama_client import OllamaExtractor
 from app.schemas.contract import ContractExtractionSchema
 from app.validation.rules import validate_contract
@@ -252,7 +253,10 @@ def test_jumlah_item_tidak_cocok_menandai_setiap_harga_item():
 # Konsiderans kontrak: "Berita Acara Klarifikasi dan Negosiasi Harga <pekerjaan> tanggal 24
 # Januari 2025". Kasus nyata: Tanggal Negosiasi kosong karena nama pekerjaan memisahkan kata
 # "Negosiasi" dari "tanggal", sementara LLM menaruh tanggal yang sama di Nomor Dokumen.
-from app.extractors.reconcile import rapikan_dokumen_pendukung  # noqa: E402
+from app.extractors.reconcile import (  # noqa: E402
+    rapikan_dokumen_pendukung,
+    saring_syarat_lampiran_bast,
+)
 
 
 def _kontrak_dengan_pendukung(pendukung, **lain):
@@ -334,6 +338,291 @@ def test_syarat_lampiran_kosong_setelah_dibersihkan_menjadi_none():
     )
     rapikan_dokumen_pendukung(kontrak)
     assert kontrak.syarat_lampiran_bast is None
+
+
+def _syarat_tersaring(daftar):
+    kontrak = _kontrak_dengan_pendukung([], **{"Syarat Lampiran Wajib BAST": daftar})
+    saring_syarat_lampiran_bast(kontrak)
+    return kontrak.syarat_lampiran_bast
+
+
+def test_lampiran_surat_tagihan_bukan_lampiran_bast():
+    """Kasus nyata: LLM menyalin syarat surat tagihan dari pasal Cara Pembayaran karena daftar
+    itu memuat kata BAST. Checklist BAST lalu meminta kuitansi dan faktur."""
+    tagihan = [
+        "Surat Permohonan Bayar",
+        "Kwitansi",
+        "Faktur/ Invoice",
+        "Faktur Pajak",
+        "Copy Nota Pesanan ini (termasuk Amendemen apabila ada)",
+        "Asli BERITA ACARA SERAH TERIMA (BAST)",
+    ]
+    assert _syarat_tersaring(tagihan) is None
+
+
+def test_bast_itu_sendiri_bukan_lampiran_bast():
+    """Checklist yang meminta BAST sebagai lampiran BAST tidak pernah bisa lengkap."""
+    assert (
+        _syarat_tersaring(
+            [
+                "Asli Berita Acara Serah Terima (BAST) untuk pembayaran bulan pertama",
+                "Salinan (copy) BAST untuk pembayaran bulan selanjutnya",
+            ]
+        )
+        is None
+    )
+    assert _syarat_tersaring(["BAST"]) is None
+
+
+def test_berita_acara_lain_tetap_menjadi_lampiran_bast():
+    """Nota pesanan menyebut BAST beserta penandatangannya, lalu BAUT dan BARD. Yang pertama
+    BAST itu sendiri; BAUT dan BARD lampiran yang sesungguhnya dicari."""
+    baut = "Berita Acara Uji Terima (BAUT) dan Berita Acara Rekonsiliasi Delivery (BARD)"
+    gabungan = "Berita Acara Uji dan Serah Terima Pekerjaan (BAUT & BAST)"
+    daftar = [
+        "Berita Acara Serah Terima (BAST) dari pihak PT Pemesan dan dari pihak PT Contoh Jaya",
+        baut,
+        gabungan,
+    ]
+    assert _syarat_tersaring(daftar) == [baut, gabungan]
+
+
+def test_surat_konsiderans_yang_ditulis_ulang_tetap_dibuang():
+    """Penyaring di rapikan_dokumen_pendukung hanya membuang yang sama persis dengan Dokumen
+    Pendukung; versi yang ditulis ulang LLM lolos (kasus nyata: kontrak lisensi)."""
+    daftar = [
+        "Surat Nomor: 01/ABC/2026 tanggal 19 Juni 2026, perihal Permintaan Proposal Contoh",
+        "Berita Acara Negosiasi Harga Tanggal 11 Agustus 2026",
+    ]
+    assert _syarat_tersaring(daftar) is None
+
+
+def test_lampiran_yang_tidak_dikenali_dibiarkan_untuk_pm():
+    daftar = ["Laporan pekerjaan bulanan", "Surat Jalan Nomor 12/SJ/2026", "Dokumentasi foto"]
+    assert _syarat_tersaring(daftar) == daftar
+
+
+def test_penyaring_lampiran_bast_terpasang_di_ekstraksi_kontrak():
+    import inspect
+
+    assert "saring_syarat_lampiran_bast(extracted)" in inspect.getsource(
+        OllamaExtractor.extract_contract
+    )
+
+
+# Syarat serah terima: panggilan LLM tersendiri setelah alur utama. Kasus nyata (kontrak
+# layanan, 2 Nov 2026): BAUT dan BARD di pasal pemeriksaan tidak pernah terekstrak, sehingga
+# setelah penyaring di atas kontrak itu tidak punya satu pun syarat terkait serah terima.
+def _serah_terima_dari_llm(monkeypatch, keluaran):
+    import json
+
+    ex = OllamaExtractor()
+    ex._doc_text, ex._system_prompt = "Berikut teks dokumen kontrak:\n\nPasal 7 ...", "sistem"
+    terkirim = {}
+
+    def palsu(messages, fmt=None):
+        terkirim.update(messages=messages, fmt=fmt)
+        return keluaran if isinstance(keluaran, str) else json.dumps(keluaran)
+
+    monkeypatch.setattr(ex, "_chat", palsu)
+    kontrak = _kontrak_dengan_pendukung([])
+    ex._lengkapi_syarat_serah_terima(kontrak)
+    return kontrak.syarat_serah_terima, terkirim
+
+
+def test_syarat_serah_terima_satu_elemen_per_klausul_dengan_pasal(monkeypatch):
+    baut = (
+        "Apabila hasil pekerjaan lengkap dan baik, diterbitkan Berita Acara Uji Terima (BAUT) "
+        "yang ditandatangani kedua pihak"
+    )
+    hasil, terkirim = _serah_terima_dari_llm(
+        monkeypatch,
+        {
+            "Syarat Serah Terima": [
+                {"Nomor Pasal": "Pasal 12 ayat (2)", "Isi Klausul": f"  {baut}  "},
+                {"Nomor Pasal": "...", "Isi Klausul": "Berdasarkan BAUT diterbitkan BAST"},
+            ]
+        },
+    )
+    assert [(k.nomor_pasal, k.isi_klausul) for k in hasil] == [
+        ("Pasal 12 ayat (2)", baut),
+        (None, "Berdasarkan BAUT diterbitkan BAST"),  # "..." dari template bukan nomor pasal
+    ]
+    # Dokumen dulu, tugas di akhir: prefix sama dengan panggilan lain (KV-cache Ollama).
+    assert terkirim["messages"][1]["content"].startswith(
+        "Berikut teks dokumen kontrak:\n\nPasal 7 ..."
+    )
+    assert terkirim["messages"][1]["content"].endswith(
+        OllamaExtractor.SERAH_TERIMA_GROUP["template"]
+    )
+
+
+def test_klausul_berisi_frasa_penolakan_llm_tetap_disimpan(monkeypatch):
+    """is_placeholder mencocokkan potongan kalimat; klausul sungguhan wajar memuat "tidak
+    ada" atau "tidak ditemukan"."""
+    klausul = "Apabila dalam pemeriksaan tidak ditemukan cacat, Pihak Pertama menerbitkan BAPP"
+    hasil, _ = _serah_terima_dari_llm(
+        monkeypatch, {"Syarat Serah Terima": [{"Nomor Pasal": "5", "Isi Klausul": klausul}]}
+    )
+    assert [k.isi_klausul for k in hasil] == [klausul]
+
+
+def test_klausul_kosong_ganda_dan_rusak_dibuang(monkeypatch):
+    hasil, _ = _serah_terima_dari_llm(
+        monkeypatch,
+        {
+            "Syarat Serah Terima": [
+                {"Nomor Pasal": "...", "Isi Klausul": "..."},
+                {"Nomor Pasal": "Butir 4"},  # tanpa Isi Klausul
+                "bukan objek",
+                {"Nomor Pasal": "Butir 9", "Isi Klausul": "BAUT ditandatangani Manager Contoh"},
+                # halaman terpindai dua kali
+                {"Nomor Pasal": "Butir 9", "Isi Klausul": "BAUT ditandatangani manager contoh"},
+            ]
+        },
+    )
+    assert [k.nomor_pasal for k in hasil] == ["Butir 9"]
+
+
+def test_dokumen_tanpa_klausul_serah_terima_tetap_kosong(monkeypatch):
+    assert _serah_terima_dari_llm(monkeypatch, {"Syarat Serah Terima": None})[0] is None
+    assert _serah_terima_dari_llm(monkeypatch, {"Syarat Serah Terima": []})[0] is None
+
+
+def test_keluaran_serah_terima_rusak_tidak_menggagalkan_dokumen(monkeypatch):
+    assert _serah_terima_dari_llm(monkeypatch, '{"Syarat Serah Terima": [{"Isi')[0] is None
+
+
+def test_panggilan_serah_terima_memakai_grammar_berbatas(monkeypatch):
+    _, terkirim = _serah_terima_dari_llm(monkeypatch, {"Syarat Serah Terima": []})
+    daftar = terkirim["fmt"]["properties"]["Syarat Serah Terima"]
+    isi = daftar["items"]["properties"]["Isi Klausul"]
+    assert daftar["maxItems"] and isi["maxLength"] == oc.LONG_TEXT_MAX_CHARS
+
+
+def test_serah_terima_tidak_mengubah_masukan_pass1_targeted_dan_retry():
+    """Field ini kosong sampai panggilannya sendiri. Kalau ikut pass-1 atau hitungan null, ia
+    memicu grup targeted di setiap dokumen dan menggeser field lain (AGENTS.md)."""
+    from app.extractors.llm_output import slim_schema
+
+    pass1 = slim_schema(ContractExtractionSchema, oc.DETERMINISTIC_FIELDS + oc.PANGGILAN_TERSENDIRI)
+    assert "Syarat Serah Terima" not in pass1["properties"]
+    data = _kontrak_dengan_pendukung(
+        [], **{"Syarat Serah Terima": [{"Isi Klausul": "BAUT"}]}
+    ).model_dump(by_alias=True)
+    tanpa = {k: v for k, v in data.items() if k != "Syarat Serah Terima"}
+    ex = OllamaExtractor()
+    assert ex._count_null_fields(data) == ex._count_null_fields(tanpa)
+    data["Syarat Serah Terima"] = None
+    assert ex._count_null_fields(data) == ex._count_null_fields(tanpa)
+
+
+def test_serah_terima_terpasang_di_ekstraksi_kontrak_saja():
+    import inspect
+
+    kode = inspect.getsource(OllamaExtractor.extract_contract)
+    assert kode.index("self._lengkapi_syarat_serah_terima(extracted)") < kode.index(
+        "rapikan_syarat_serah_terima(extracted, markdown_text)"
+    )
+    assert "serah_terima" not in inspect.getsource(OllamaExtractor.extract_sph)
+
+
+# Saring + lengkapi dari teks dokumen. Kasus nyata (2 Nov 2026): Qwen 7B hanya mengeluarkan
+# satu ayat dari pasal pemeriksaan, jadi ayat yang menyebut BARD hilang.
+from app.extractors.reconcile import rapikan_syarat_serah_terima  # noqa: E402
+
+PASAL_PEMERIKSAAN = "\n".join(
+    [
+        "## Pasal 12 PEMERIKSAAN DAN PENERIMAAN PEKERJAAN",
+        "",
+        "- (1) Pihak Kedua memberitahukan secara tertulis 3 (tiga) Hari Kerja sebelum "
+        "menyerahkan hasil Pekerjaan.",
+        "- (2) Apabila hasil Pekerjaan lengkap dan baik, diterbitkan Berita Acara Uji Terima "
+        "(BAUT) dan Berita Acara Rekonsiliasi Delivery (BARD) yang ditandatangani Manager Contoh.",
+        "- (3) Berdasarkan Berita Acara Uji Terima (BAUT) sebagaimana dimaksud ayat (2), "
+        "diterbitkan BERITA ACARA SERAH TERIMA (BAST) Pekerjaan.",
+        "- (4) Pembayaran dilakukan setelah BAUT dan BAST ditandatangani.",
+        "",
+        "<!-- PAGE BREAK -->",
+        "",
+        "## Pasal 13 JAMINAN",
+    ]
+)
+
+
+def _rapikan(markdown, *dari_llm):
+    kontrak = _kontrak_dengan_pendukung(
+        [], **{"Syarat Serah Terima": [dict(k) for k in dari_llm] or None}
+    )
+    rapikan_syarat_serah_terima(kontrak, markdown)
+    return [(k.nomor_pasal, k.isi_klausul) for k in kontrak.syarat_serah_terima or []]
+
+
+def test_ayat_bard_yang_dilewati_llm_dilengkapi_dari_teks():
+    ayat3 = (
+        "Berdasarkan Berita Acara Uji Terima (BAUT) sebagaimana dimaksud ayat (2), "
+        "diterbitkan BERITA ACARA SERAH TERIMA (BAST) Pekerjaan."
+    )
+    hasil = _rapikan(PASAL_PEMERIKSAAN, {"Nomor Pasal": "Pasal 12(3)", "Isi Klausul": ayat3})
+    assert hasil[0] == ("Pasal 12(3)", ayat3)  # keluaran LLM tidak ditimpa
+    assert [r for r, _ in hasil[1:]] == ["Pasal 12 ayat (2)"]  # ayat (3) tidak digandakan
+    assert "(BARD)" in hasil[1][1] and hasil[1][1].startswith("(2) Apabila")  # salinan apa adanya
+
+
+def test_syarat_tagihan_dan_klausul_di_luar_topik_dibuang():
+    hasil = _rapikan(
+        "",
+        {"Nomor Pasal": "6", "Isi Klausul": "Berdasarkan ketentuan sebagai berikut :"},
+        {
+            "Nomor Pasal": "4.b",
+            "Isi Klausul": "Pembayaran dilakukan setelah pekerjaan selesai dibuktikan dengan BAST.",
+        },
+    )
+    assert hasil == []
+    # Ayat (4) di pasal pemeriksaan menyebut BAUT, tapi isinya syarat pembayaran.
+    assert all("Pembayaran" not in t for _, t in _rapikan(PASAL_PEMERIKSAAN))
+
+
+def test_bapp_di_pasal_lain_tidak_ditambahkan():
+    """Kasus nyata kontrak pengadaan lisensi: BAPP disebut di Definisi, Jangka Waktu, dan
+    Kewajiban Mitra. Itu bukan klausul serah terima; LLM yang memutuskan."""
+    markdown = (
+        "## PASAL 1 DEFINISI\n- b. BAPP (Berita Acara Penerimaan Pekerjaan) adalah pernyataan "
+        "tertulis Para Pihak.\n## PASAL 6 JANGKA WAKTU\n- (1) Jangka waktu 30 hari kalender "
+        "sampai dengan ditandatanganinya BAPP.\n"
+    )
+    assert _rapikan(markdown) == []
+
+
+def test_butir_bast_dan_baut_nota_pesanan_tidak_dianggap_sama():
+    """Dua butir penandatangan memakai kalimat yang hampir sama; yang membedakan hanya berita
+    acaranya. Nomor butir tidak ditebak (tata letak OCR bisa memindahkannya)."""
+    pejabat = (
+        "dari pihak Pemesan cq. Manager Contoh atau Pejabat yang memiliki tugas dan tanggung "
+        "jawab dalam melaksanakan sebagian atau secara keseluruhan fungsi-fungsi delivery"
+    )
+    bast = f"a. BERITA ACARA SERAH TERIMA (BAST) {pejabat} dan dari pihak PT Contoh cq. Direktur."
+    baut = (
+        f"b. Berita Acara Uji Terima (BAUT) dan Berita Acara Rekonsiliasi Delivery (BA Rekon "
+        f"Delivery) {pejabat} dan dari pihak PT Contoh cq. Manager Teknik."
+    )
+    markdown = f"11. Bertindak sebagai penanda tangan Berita Acara :\n   - {bast}\n   - {baut}\n"
+    assert _rapikan(markdown, {"Nomor Pasal": "11.a", "Isi Klausul": bast}) == [
+        ("11.a", bast),
+        (None, baut),
+    ]
+
+
+def test_halaman_berulang_tidak_menggandakan_baris():
+    baris = "- BAUT (Berita Acara Uji Terima) & BARD : Manager Contoh TR {} atau pejabat pengganti"
+    markdown = "\n".join(baris.format(x) for x in ("I", "1", "|"))
+    assert len(_rapikan(markdown)) == 1
+
+
+def test_serah_terima_bertahap_dilengkapi_dari_pasal_serah_terima():
+    ayat = "(2) Serah terima pekerjaan dapat dilakukan secara bertahap per lokasi."
+    markdown = f"## Pasal 8 SERAH TERIMA PEKERJAAN\n- {ayat}\n"
+    assert _rapikan(markdown) == [("Pasal 8 ayat (2)", ayat)]
 
 
 # Salinan contoh prompt. Kasus nyata (SPH BUT ke yayasan): Tujuan Surat terisi "Kepala Bagian

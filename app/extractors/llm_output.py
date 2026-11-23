@@ -55,6 +55,7 @@ LONG_TEXT_FIELDS = {
     "Garansi",
     "Garansi / SLA",
     "Syarat Lampiran Wajib BAST",
+    "Isi Klausul",
     "Pernyataan Penerimaan",
     "Hasil Uji Terima Keseluruhan",
     "Spesifikasi",

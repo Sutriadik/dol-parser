@@ -219,6 +219,88 @@ def test_syarat_lampiran_membawa_bukti_dan_indeks_asli():
     assert uji["evidence_page"] == 4 and "Uji Terima" in uji["evidence_quote"]
 
 
+BAUT_BARD = (
+    "Apabila seluruh hasil pekerjaan lengkap dan baik, diterbitkan Berita Acara Uji Terima "
+    "(BAUT) dan Berita Acara Rekonsiliasi Delivery (BARD) yang ditandatangani kedua pihak"
+)
+
+
+def _dengan_serah_terima(*klausul):
+    raw = _sample_contract_extraction()
+    raw["data"]["Syarat Serah Terima"] = list(klausul)
+    raw["evidence"].append(
+        {
+            "field": "Syarat Serah Terima[0].Isi Klausul",
+            "value": BAUT_BARD,
+            "page": 5,
+            "evidence_text": f"(3) {BAUT_BARD} Pekerjaan.",
+            "evidence_score": 0.8,
+            "status": "REVIEW_REQUIRED",
+        }
+    )
+    return raw
+
+
+def test_syarat_serah_terima_satu_baris_dengan_pasal_dan_kutipan():
+    raw = _dengan_serah_terima(
+        {"Nomor Pasal": "Pasal 12 ayat (3)", "Isi Klausul": BAUT_BARD},
+        {"Nomor Pasal": None, "Isi Klausul": "Berdasarkan BAUT diterbitkan BAST"},
+    )
+    payload = map_contract(raw)
+    assert validate_payload(payload) == []
+    serah = [r for r in payload["contract_requirement"] if r["line_no"] > 100]
+    assert [(r["requirement_type"], r["clause_ref"]) for r in serah] == [
+        ("syarat_serah_terima", "Pasal 12 ayat (3)"),
+        ("syarat_serah_terima", None),  # pasal tidak terbaca: kosong, bukan ditebak
+    ]
+    assert serah[0]["requirement_text"] == BAUT_BARD
+    assert serah[0]["evidence_page"] == 5 and serah[0]["evidence_quote"].startswith("(3)")
+    assert serah[1]["evidence_page"] is None and serah[1]["evidence_quote"] is None
+    # Ringkasan lampiran di kontrak tidak ikut memuat syarat serah terima.
+    assert "BAUT" not in payload["contract"][0]["bast_terms"]
+
+
+def test_klausul_serah_terima_sebagian_menjadi_boleh_parsial():
+    jenis = {
+        r["requirement_text"]: r["requirement_type"]
+        for r in map_contract(
+            _dengan_serah_terima(
+                {"Isi Klausul": "Serah terima pekerjaan dapat dilakukan bertahap per lokasi"},
+                {"Isi Klausul": "Pekerjaan dapat diserahterimakan sebagian sesuai termin"},
+                # Larangan tetap syarat serah terima: jenis tidak boleh berlawanan dengan isi.
+                {"Isi Klausul": "Pekerjaan tidak dapat diserahterimakan secara parsial"},
+                # Kasus nyata Nota Pesanan: "sebagian" di sini soal kewenangan pejabat.
+                {
+                    "Isi Klausul": "BAUT dari pihak Pemesan cq. Manager Contoh atau Pejabat yang "
+                    "melaksanakan sebagian atau secara keseluruhan fungsi-fungsi delivery"
+                },
+            )
+        )["contract_requirement"]
+        if r["line_no"] > 100
+    }
+    assert list(jenis.values()) == [
+        "boleh_parsial",
+        "boleh_parsial",
+        "syarat_serah_terima",
+        "syarat_serah_terima",
+    ]
+
+
+def test_baris_serah_terima_tidak_berbagi_nomor_dengan_lampiran():
+    """Nomor lampiran = indeks mentah + 1 (dipakai generator). Nomor serah terima punya rentang
+    sendiri, jadi jumlah lampiran yang berubah saat proses ulang tidak mengubah jenis baris yang
+    mungkin sudah dirujuk foto bukti."""
+    raw = _dengan_serah_terima({"Isi Klausul": ""}, {"Isi Klausul": "Berdasarkan BAUT, BAST"})
+    syarat = map_contract(raw)["contract_requirement"]
+    assert [(s["line_no"], s["requirement_type"]) for s in syarat] == [
+        (1, "lampiran_wajib"),
+        (2, "lampiran_wajib"),
+        (102, "syarat_serah_terima"),  # = 101 + indeks mentah; elemen kosong dilewati
+    ]
+    raw["data"]["Syarat Lampiran Wajib BAST"].append("Laporan Uji Fungsi")
+    assert [s["line_no"] for s in map_contract(raw)["contract_requirement"]] == [1, 2, 3, 102]
+
+
 def test_angka_format_inggris_terbaca():
     raw = _sample_contract_extraction()
     raw["data"]["Total Harga Pekerjaan"] = "533,218,400"
@@ -347,6 +429,8 @@ NASIB_KONTRAK = {
     "Klausul Jaminan.Nomor Pasal": "tidak_disimpan",  # SKIP_KEYS
     "Klausul Jaminan.Uraian Jaminan": "hasil_ekstraksi",
     "Syarat Lampiran Wajib BAST[]": "kolom",
+    "Syarat Serah Terima[].Nomor Pasal": "kolom",  # contract_requirement.clause_ref
+    "Syarat Serah Terima[].Isi Klausul": "kolom",
     "Dokumen Pendukung[].Nama Dokumen": "hasil_ekstraksi",
     "Dokumen Pendukung[].Nomor Dokumen": "hasil_ekstraksi",
     "Dokumen Pendukung[].Tanggal Dokumen": "hasil_ekstraksi",
@@ -466,6 +550,7 @@ def test_setiap_field_kontrak_punya_nasib_tercatat():
         "Pihak Pertama": {"Nama Perusahaan": "PT A"},
         "Pihak Kedua": {"Nama Perusahaan": "PT B"},
         "List Item/Barang": [{"Deskripsi Item/Barang/Pekerjaan": "Barang dasar"}],
+        "Syarat Serah Terima": [{"Isi Klausul": "Klausul dasar"}],
     }
     sebenarnya = nasib_sebenarnya(ContractExtractionSchema, map_contract, dasar, "contract")
     _bandingkan_nasib(sebenarnya, NASIB_KONTRAK)
