@@ -772,3 +772,16 @@ def test_klausul_serah_terima_diparafrasekan_wajib_review_tidak_auto_accepted():
 
     ev_persis = bukti["Syarat Serah Terima[1].Isi Klausul"]
     assert ev_persis.status == FieldStatus.AUTO_VERIFIED
+
+
+def test_canon_pisahkan_kata_menempel_ocr_tetap_jaga_nama_produk():
+    from app.evidence.matcher import canon
+
+    assert canon("diwakili oleh Siti RahmawatiJabatan Direktur") == (
+        "diwakili oleh siti rahmawati jabatan direktur"
+    )
+    skor, jenis = calculate_match_confidence(
+        "Siti Rahmawati", "diwakili secara sah oleh Siti RahmawatiJabatan Direktur"
+    )
+    assert jenis == "phrase_containment" and skor >= 0.80
+    assert canon("FortiGate dan PowerPoint") == "fortigate dan powerpoint"

@@ -20,6 +20,7 @@ Pipeline cleaning:
 """
 
 import re
+from difflib import SequenceMatcher
 
 from app.parsers.table_converter import reformat_markdown_tables_in_text
 
@@ -271,6 +272,258 @@ def clean_signature_noise(text: str) -> str:
     return "\n".join(cleaned_lines)
 
 
+# 5b. Pemulihan nama penandatangan rusak OCR dari penyebutan bersih di awal dokumen
+
+_CAMEL_OCR = re.compile(r"(?<![A-Za-z])([A-Z]?[a-z]{5,})([A-Z][a-z]{2,})")
+_STOP_NAMA = (
+    r"(?=\s*(?:,|;|dalam[ \t]+hal|jabatan\b|selaku\b|selanjutnya\b|"
+    r"yang[ \t]+bertindak|berkedudukan\b|dengan[ \t]+jabatan|\n|$))"
+)
+_PAT_DIWAKILI = re.compile(
+    r"diwakili(?:[ \t]+secara[ \t]+sah)?[ \t]+oleh[ \t]*[,:]?[ \t]*"
+    r"(?:(?:Bapak|Ibu|Sdr\.?|Sdri\.?|Ir\.?|Dr\.?|Prof\.?|H\.?|Hj\.?)[ \t]+)*"
+    r"([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,4}?)" + _STOP_NAMA,
+    re.IGNORECASE,
+)
+_PAT_NAMA = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*][ \t]*)?\*{0,2}"
+    r"Nama(?:[ \t]+(?:Jelas|Lengkap|Wakil|Perwakilan))?\*{0,2}[ \t]*:[ \t]*"
+    r"([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,4}?)" + _STOP_NAMA,
+)
+_PAT_INDIVIDU = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*][ \t]*)?(?:I{1,2}|[12])\.[ \t]*"
+    r"([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,4})[ \t]*,[ \t]*adalah[ \t]+"
+    r"(?:Warga[ \t]+Negara|perseorangan|individu)",
+    re.IGNORECASE,
+)
+_BUKAN_NAMA = {
+    "pt",
+    "cv",
+    "ud",
+    "tbk",
+    "persero",
+    "perseroan",
+    "perusahaan",
+    "universitas",
+    "dinas",
+    "kementerian",
+    "bank",
+    "proyek",
+    "pekerjaan",
+    "pengadaan",
+    "layanan",
+    "tidak",
+    "tersedia",
+    "terlampir",
+    "jabatan",
+    "direktur",
+    "manager",
+    "manajer",
+    "pihak",
+    "pertama",
+    "kedua",
+    "kesatu",
+    "telkom",
+    "indonesia",
+    "kontrak",
+}
+_JABATAN_AWAL_TTD = re.compile(
+    r"^(?:direktur|direktor|director|dirut|manager|manajer|mgr|sm|gm|vp|evp|svp|senior|"
+    r"kepala|kabag|kasubag|ketua|sekretaris|pimpinan|presiden|komisaris|asman|staf|staff|"
+    r"officer|head|chief|koordinator|ppk|rektor|dekan|wakil|plt|pgs|pjs)(?:$|[^a-z])",
+    re.IGNORECASE,
+)
+_TTD_TRIGGER = re.compile(
+    r"(?:^|\n)(?:##\s*)?(?:PIHAK\s+(?:PERTAMA|KEDUA|KESATU)|Hormat\s+Kami\b|"
+    r"MITRA\s*,?\s*$|METERAI\b|TEMPEL\b|Demikian\s+(?:Kontrak|Perjanjian|Surat|Nota))",
+    re.IGNORECASE,
+)
+_LABEL_FORM_TTD = re.compile(
+    r"^(?:jabatan|alamat|npwp|telp|telepon|email|nomor|tanggal|perihal|lampiran)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _validasi_nama_konteks(teks: str) -> str | None:
+    bersih = re.sub(r"[*_]+", "", teks).strip(" ,.;:-")
+    toks = bersih.split()
+    if not (1 <= len(toks) <= 5):
+        return None
+    if any(re.search(r"\d|[@#$%^&*]", t) for t in toks):
+        return None
+    huruf = [re.sub(r"[^a-z]", "", t.lower()) for t in toks]
+    if any(len(h) < 2 for h in huruf) or (set(huruf) & _BUKAN_NAMA):
+        return None
+    return " ".join(toks)
+
+
+def kumpulkan_nama_bersih(text: str) -> list[tuple[int, str]]:
+    """Kumpulkan `(posisi, nama)` dari penyebutan bersih di mukadimah atau baris `Nama:`."""
+    if not text:
+        return []
+    t = _CAMEL_OCR.sub(r"\1 \2", text)
+    hasil: list[tuple[int, str]] = []
+    terlihat: set[str] = set()
+    kandidat = []
+    for pat in (_PAT_DIWAKILI, _PAT_NAMA, _PAT_INDIVIDU):
+        for m in pat.finditer(t):
+            kandidat.append((m.start(), m.group(1)))
+    for pos, raw in sorted(kandidat, key=lambda x: x[0]):
+        nama = _validasi_nama_konteks(raw)
+        if nama and nama.lower() not in terlihat:
+            terlihat.add(nama.lower())
+            hasil.append((pos, nama))
+    return hasil
+
+
+def _skor_mirip_nama(kandidat: str, ref: str) -> float:
+    wc = [re.sub(r"[^a-z]", "", w.lower()) for w in kandidat.split() if re.search(r"[A-Za-z]", w)]
+    wr = [re.sub(r"[^a-z]", "", w.lower()) for w in ref.split() if re.search(r"[A-Za-z]", w)]
+    if not wc or not wr:
+        return 0.0
+    ca, cr = "".join(wc), "".join(wr)
+    if not ca or not cr or ca == cr:
+        return 0.0
+    full = SequenceMatcher(None, ca, cr).ratio()
+    if len(wc) == len(wr) == 1:
+        return full if len(cr) >= 5 and full >= 0.80 else 0.0
+    if len(wc) == 1 and len(wr) >= 2:
+        return full if full >= 0.85 else 0.0
+    if len(wc) != len(wr):
+        return 0.0
+    ratios = [SequenceMatcher(None, a, b).ratio() for a, b in zip(wc, wr)]
+    if not any(r >= 0.85 and len(b) >= 4 for r, b in zip(ratios, wr)) or full < 0.60:
+        return 0.0
+    for a, b, r in zip(wc, wr, ratios):
+        if r >= 0.72:
+            continue
+        if len(b) >= 6 and a[:2] == b[:2] and 0.65 <= len(a) / len(b) <= 1.35 and r >= 0.42:
+            continue
+        return 0.0
+    return full
+
+
+def cari_nama_serupa(kandidat: str, referensi: list[str]) -> str | None:
+    """
+    Cari nama bersih di `referensi` yang merupakan orang yang sama dengan `kandidat` yang
+    rusak dibaca OCR (tertimpa meterai/tanda tangan). Mengembalikan None bila sudah identik,
+    berbeda orang, atau seri/ambigu dengan lebih dari satu referensi.
+    """
+    if not kandidat or not referensi:
+        return None
+    if sum(c.isdigit() for c in kandidat) > 2:
+        return None
+    ca = re.sub(r"[^a-z]", "", kandidat.lower())
+    if len(ca) < 3:
+        return None
+    if any(re.sub(r"[^a-z]", "", r.lower()) == ca for r in referensi if r):
+        return None
+    kandidat_skor = [(_skor_mirip_nama(kandidat, ref), ref) for ref in referensi if ref]
+    lolos = [(s, r) for s, r in kandidat_skor if s > 0]
+    if not lolos:
+        return None
+    lolos.sort(key=lambda x: x[0], reverse=True)
+    if len(lolos) > 1 and lolos[0][0] - lolos[1][0] < 0.15:
+        return None
+    terbaik = lolos[0][1]
+    huruf_kandidat = re.sub(r"[^A-Za-z]", "", kandidat)
+    return terbaik.upper() if huruf_kandidat.isupper() else terbaik
+
+
+def pulihkan_baris_penandatangan(line: str, referensi: list[str]) -> str:
+    """Pulihkan potongan nama di satu baris tanda tangan bila cocok dengan referensi awal."""
+    if not line or not referensi:
+        return line
+    indent = line[: len(line) - len(line.lstrip(" \t"))]
+    s = line[len(indent) :].rstrip("\r\n")
+    eol = line[len(indent) + len(s) :]
+    pembungkus = ""
+    for w in ("**", "__", "*", "_"):
+        if len(s) > len(w) * 2 and s.startswith(w) and s.endswith(w):
+            pembungkus, s = w, s[len(w) : -len(w)].strip()
+            break
+    toks = s.split()
+    cut = next(
+        (i for i, t in enumerate(toks) if _JABATAN_AWAL_TTD.match(t.strip(".,:;()"))), len(toks)
+    )
+    nama_bagian = " ".join(toks[:cut]).strip(" ,.-_")
+    if not (1 <= len(nama_bagian.split()) <= 5):
+        return line
+    ganti = cari_nama_serupa(nama_bagian, referensi)
+    if not ganti:
+        return line
+    sisa = " ".join(toks[cut:])
+    isi_baru = f"{ganti} {sisa}".strip() if sisa else ganti
+    return f"{indent}{pembungkus}{isi_baru}{pembungkus}{eol}"
+
+
+def pulihkan_nama_penandatangan(text: str, referensi: list[str] | None = None) -> str:
+    """
+    Pulihkan nama penandatangan di area tanda tangan yang rusak OCR dengan mencocokkannya
+    terhadap nama bersih yang sudah disebut lebih awal di dokumen yang sama.
+    """
+    if not text:
+        return text
+    refs_berposisi = None if referensi is not None else kumpulkan_nama_bersih(text)
+    if referensi is None and not refs_berposisi:
+        return text
+
+    lines = text.splitlines(keepends=True)
+    hasil: list[str] = []
+    pos_t = 0
+    in_ttd = 0
+
+    for idx, raw_line in enumerate(lines):
+        len_t = len(_CAMEL_OCR.sub(r"\1 \2", raw_line))
+        s = raw_line.strip()
+        if _TTD_TRIGGER.search(s):
+            in_ttd = 16
+            hasil.append(raw_line)
+            pos_t += len_t
+            continue
+
+        di_jendela = in_ttd > 0
+        if in_ttd > 0:
+            in_ttd -= 1
+
+        if not s or len(s) > 80 or s.startswith(("<!--", "|", "#")) or _LABEL_FORM_TTD.match(s):
+            hasil.append(raw_line)
+            pos_t += len_t
+            continue
+
+        sebelum_jabatan = False
+        if not di_jendela:
+            dilihat = 0
+            for nxt in lines[idx + 1 : idx + 6]:
+                ns = nxt.strip(" \t\r\n_*")
+                if not ns:
+                    continue
+                if len(ns) > 80 or ns.startswith(("<!--", "|", "#")):
+                    break
+                dilihat += 1
+                if _JABATAN_AWAL_TTD.match(ns):
+                    sebelum_jabatan = True
+                    break
+                if dilihat >= 3:
+                    break
+
+        if di_jendela or sebelum_jabatan:
+            refs = (
+                [nama for rpos, nama in refs_berposisi if rpos < pos_t]
+                if refs_berposisi is not None
+                else list(referensi or [])
+            )
+            if refs:
+                hasil.append(pulihkan_baris_penandatangan(raw_line, refs))
+                pos_t += len_t
+                continue
+
+        hasil.append(raw_line)
+        pos_t += len_t
+
+    return "".join(hasil)
+
+
 # 6. Clean Footer Noise
 
 FOOTER_NOISE_PATTERNS = [
@@ -373,6 +626,9 @@ def clean_ocr_text(text: str) -> str:
 
     # Step 5: Bersihkan noise stempel / tanda tangan
     text = clean_signature_noise(text)
+
+    # Step 5b: Pulihkan nama penandatangan rusak OCR dari konteks bersih di awal dokumen
+    text = pulihkan_nama_penandatangan(text)
 
     # Step 6: Bersihkan footer noise
     text = clean_footer_noise(text)

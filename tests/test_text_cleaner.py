@@ -235,5 +235,53 @@ class TestStripInvisibleAndControlChars:
         assert clean_ocr_text(dirty) == "Klausul 1 Pembayaran"
 
 
+class TestPulihkanNamaPenandatangan:
+    def test_pulihkan_nama_tertimpa_meterai_dari_mukadimah(self):
+        from app.parsers.text_cleaner import pulihkan_nama_penandatangan
+
+        teks = (
+            "II. PT CONTOH MAKMUR diwakili secara sah oleh Siti RahmawatiJabatan Direktur "
+            "selanjutnya disebut PIHAK KEDUA.\n\n"
+            "PIHAK KEDUA\n\n"
+            "Siti Rahmabrit\n"
+            "Direktur"
+        )
+        hasil = clean_ocr_text(teks)
+        assert "Siti Rahmawati\nDirektur" in hasil
+        assert "Rahmabrit" not in hasil
+
+        hasil_simbol = pulihkan_nama_penandatangan(
+            "I. PT CONTOH diwakili oleh Siti Rahmawati, Jabatan Direktur.\n\n"
+            "MITRA,\nMETERAI\nSITI RAHMAW@TI\nDirektur"
+        )
+        assert "SITI RAHMAWATI\nDirektur" in hasil_simbol
+
+    def test_kontrol_negatif_orang_berbeda_dan_isi_pasal_tidak_diubah(self):
+        from app.parsers.text_cleaner import pulihkan_nama_penandatangan
+
+        teks = (
+            "I. PT A diwakili oleh Budi Santoso, Jabatan Direktur.\n"
+            "II. PT B diwakili oleh Indra Wijaya, Jabatan Direktur.\n"
+            "III. PT C diwakili oleh Bagaskoro, Jabatan Direktur.\n\n"
+            "PASAL 5 PEMBAYARAN\n"
+            "Pekerjaan dilaksanakan sesuai ketentuan Pasal 5 tentang serah terima.\n\n"
+            "PIHAK PERTAMA\nBudi Hartono\nDirektur\n\n"
+            "PIHAK KEDUA\nIndra Lestari\nDirektur\n\n"
+            "PIHAK KETIGA\nBagastama\nDirektur"
+        )
+        hasil = pulihkan_nama_penandatangan(teks)
+        assert "Budi Hartono" in hasil
+        assert "Indra Lestari" in hasil
+        assert "Bagastama" in hasil
+        assert "Budi Santoso" in hasil
+
+    def test_nama_yang_muncul_setelah_ttd_tidak_dipakai_mundur(self):
+        from app.parsers.text_cleaner import pulihkan_nama_penandatangan
+
+        teks = "PIHAK PERTAMA\n\nSiti Rahmabrit\nDirektur\n\nLampiran\nNama : Siti Rahmawati\n"
+        hasil = pulihkan_nama_penandatangan(teks)
+        assert "Siti Rahmabrit" in hasil
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

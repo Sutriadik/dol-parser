@@ -633,6 +633,12 @@ def note_penandatangan(
                 f"di bawah perusahaan pihak lain, sedangkan di bawah {p['perusahaan']} tertulis "
                 f"'{p['baru']}'. Cek blok tanda tangan."
             )
+        elif p["jenis"] == "dipulihkan":
+            pesan = (
+                f"Nama penandatangan '{p['lama']}' diselaraskan dengan penyebutan sebelumnya "
+                f"di dokumen ('{p['baru']}'), karena bagian tanda tangan sering tertimpa "
+                f"meterai/tanda tangan. Cek kesesuaian ejaan dengan PDF."
+            )
         else:
             pesan = (
                 f"Wakil {p['pihak']} diisi dari kolom tanda tangan di bawah {p['perusahaan']}: "
@@ -641,7 +647,7 @@ def note_penandatangan(
         c.add(
             "penandatangan_per_kolom",
             Severity.WARNING,
-            [f"{p['pihak']}.Nama Representative", f"{p['pihak']}.Jabatan"],
+            p.get("fields") or [f"{p['pihak']}.Nama Representative", f"{p['pihak']}.Jabatan"],
             pesan,
             expected=p["baru"],
             actual=p["lama"],

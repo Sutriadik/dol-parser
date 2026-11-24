@@ -322,3 +322,91 @@ def test_wakil_yang_perannya_tertulis_di_pembukaan_tidak_ditandai_walau_kepala_t
     perubahan = pasangkan_penandatangan(data, ir)
 
     assert [(p["pihak"], p["jenis"]) for p in perubahan] == [("Pihak Kedua", "tak_pasti")]
+
+
+def test_kolom_tanda_tangan_rusak_meterai_memakai_nama_bersih_mukadimah():
+    """Nama di blok ttd rusak tertimpa meterai harus dipulihkan dari penyebutan bersih awal."""
+    data = _data()
+    halaman_ttd, blok_ttd = _ttd_dua_kolom(page=2, kanan="Siti Rahmabrit DIREKTUR")
+    ir = _ir(
+        (
+            1,
+            [
+                _blok(
+                    0,
+                    f"II. {PK}, dalam perbuatan hukum ini diwakili secara sah oleh "
+                    "Siti Rahmawati Jabatan Direktur.",
+                    0.10,
+                    0.20,
+                    0.90,
+                    0.26,
+                    page=1,
+                )
+            ],
+        ),
+        (halaman_ttd, blok_ttd),
+    )
+
+    perubahan = pasangkan_penandatangan(data, ir)
+
+    assert data["Pihak Kedua"]["Nama Representative"] == "Siti Rahmawati"
+    assert data["Pihak Kedua"]["Jabatan"] == "DIREKTUR"
+    assert any(p["pihak"] == "Pihak Kedua" and p["baru"] == "Siti Rahmawati" for p in perubahan)
+
+
+def test_daftar_penandatangan_rusak_dipulihkan_dari_konteks_awal_dan_dicatat():
+    data = _data(rep1="Andi Wijaya", jab1="Wakil Rektor", rep2="Siti Rahmawati", jab2="Direktur")
+    data["Daftar Penandatangan"] = [
+        {"Nama": "Andi Wijaya", "Jabatan": "Wakil Rektor"},
+        {"Nama": "Siti Rahmabrit", "Jabatan": "Direktur"},
+    ]
+    ir = _ir(
+        (
+            1,
+            [
+                _blok(
+                    0,
+                    f"II. {PK} diwakili secara sah oleh Siti Rahmawati Jabatan Direktur.",
+                    0.10,
+                    0.20,
+                    0.90,
+                    0.26,
+                    page=1,
+                )
+            ],
+        ),
+        _ttd_dua_kolom(page=2, kiri="Andi Wijaya Wakil Rektor", kanan="Siti Rahmabrit Direktur"),
+    )
+
+    perubahan = pasangkan_penandatangan(data, ir)
+
+    assert data["Daftar Penandatangan"][1]["Nama"] == "Siti Rahmawati"
+    laporan = note_penandatangan(ValidationReport(status="pass", rule_version="uji"), perubahan)
+    isu = laporan.issues_for("Daftar Penandatangan[1].Nama")
+    assert isu and "tertimpa meterai" in isu[0].message
+
+
+def test_daftar_penandatangan_orang_berbeda_tidak_tertukar():
+    data = _data(rep1="Budi Santoso", jab1="Direktur")
+    data["Daftar Penandatangan"] = [{"Nama": "Budi Hartono", "Jabatan": "Direktur"}]
+    ir = _ir(
+        (
+            1,
+            [
+                _blok(
+                    0,
+                    f"I. {PP} diwakili secara sah oleh Budi Santoso, Jabatan Direktur.",
+                    0.10,
+                    0.20,
+                    0.90,
+                    0.24,
+                    page=1,
+                )
+            ],
+        )
+    )
+
+    perubahan = pasangkan_penandatangan(data, ir)
+
+    assert data["Daftar Penandatangan"][0]["Nama"] == "Budi Hartono"
+    assert perubahan == []

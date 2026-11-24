@@ -37,9 +37,12 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_CAMEL_OCR = re.compile(r"(?<![A-Za-z])([A-Z]?[a-z]{5,})([A-Z][a-z]{2,})")
+
+
 def canon(text: str) -> str:
-    """Bentuk kanonis untuk pencocokan: lowercase, 'JI.'->'jl.' (typo OCR), tanda baca -> spasi."""
-    s = (text or "").lower()
+    """Bentuk kanonis untuk pencocokan: pisah kata menempel, lowercase, 'JI.'->'jl.'."""
+    s = _CAMEL_OCR.sub(r"\1 \2", text or "").lower()
     s = re.sub(r"\bji\.", "jl.", s)
     s = re.sub(r"[^\w/%]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()

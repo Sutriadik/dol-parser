@@ -25,7 +25,11 @@ from app.config import config
 from app.logger import logger
 from app.parsers.block_grouper import BARE_FORM_LABELS, DraftBlock, process_page_blocks
 from app.parsers.md_render import PenataList, block_to_markdown, pasang_penanda_list
-from app.parsers.text_cleaner import clean_ocr_text
+from app.parsers.text_cleaner import (
+    clean_ocr_text,
+    kumpulkan_nama_bersih,
+    pulihkan_baris_penandatangan,
+)
 from app.schemas.common import (
     AtomicGrounding,
     BoundingBox,
@@ -454,9 +458,40 @@ class DoclingParser:
         full_markdown = ""
         penata_list = PenataList()  # tingkat list berlanjut antar-halaman
         md_halaman: dict[int, str] = {}
+        nama_bersih_dokumen: list[str] = []
+        nama_bersih_lihat: set[str] = set()
 
         for p_no in sorted(page_drafts):
             processed = process_page_blocks(page_drafts[p_no])
+            for draft in processed:
+                if draft.type == "attestation" or not draft.text:
+                    continue
+                for _, nama in kumpulkan_nama_bersih(draft.text):
+                    if nama.lower() not in nama_bersih_lihat:
+                        nama_bersih_lihat.add(nama.lower())
+                        nama_bersih_dokumen.append(nama)
+
+            if nama_bersih_dokumen:
+                for draft in processed:
+                    if draft.type != "attestation" or not draft.text:
+                        continue
+                    teks_baru = "\n".join(
+                        pulihkan_baris_penandatangan(baris, nama_bersih_dokumen)
+                        for baris in draft.text.splitlines()
+                    )
+                    if teks_baru != draft.text:
+                        logger.info(
+                            f"Nama penandatangan di blok tanda tangan hlm {p_no} "
+                            f"dipulihkan dari konteks awal: {teks_baru!r}"
+                        )
+                        draft.text = teks_baru
+                        for sub in draft.atomic or []:
+                            if sub.text:
+                                sub.text = "\n".join(
+                                    pulihkan_baris_penandatangan(b, nama_bersih_dokumen)
+                                    for b in sub.text.splitlines()
+                                )
+
             page_block_strings = []
 
             for draft in processed:

@@ -31,6 +31,7 @@ from app.parsers.table_extractor import (
     extract_tables_from_markdown,
     gabung_sel_gabungan,
 )
+from app.parsers.text_cleaner import cari_nama_serupa, kumpulkan_nama_bersih
 from app.schemas.bast import BASTItemDetail
 from app.schemas.contract import KlausulSerahTerimaDetail
 from app.schemas.sph import SPHExtractionSchema
@@ -755,8 +756,10 @@ def _nama_sama(a: str | None, b: str | None) -> bool:
     x, y = re.sub(r"[^A-Z]", "", (a or "").upper()), re.sub(r"[^A-Z]", "", (b or "").upper())
     if len(x) < 3 or len(y) < 3:
         return False
-    return SequenceMatcher(None, x, y).ratio() >= 0.8 or (
-        min(len(x), len(y)) >= 4 and (x in y or y in x)
+    return (
+        SequenceMatcher(None, x, y).ratio() >= 0.8
+        or (min(len(x), len(y)) >= 4 and (x in y or y in x))
+        or bool(a and b and (cari_nama_serupa(a, [b]) or cari_nama_serupa(b, [a])))
     )
 
 
@@ -952,16 +955,97 @@ def _penandatangan_tunggal(ir: Any, perusahaan: dict[str, str | None]) -> dict[s
     return hasil
 
 
+_NILAI_KOSONG_TTD = {"", "tidak tersedia", "null", "none", "n/a", "-"}
+
+
+def _kumpulkan_nama_ir(ir: Any) -> list[str]:
+    """Kumpulkan nama bersih penyebutan awal/identitas dari blok non-tanda-tangan DocumentIR."""
+    hasil: list[str] = []
+    lihat: set[str] = set()
+    for page in ir.pages:
+        for b in page.blocks:
+            if b.block_type == "signature" or not b.text:
+                continue
+            for _, nama in kumpulkan_nama_bersih(b.text):
+                if nama.lower() not in lihat:
+                    lihat.add(nama.lower())
+                    hasil.append(nama)
+    return hasil
+
+
+def _selaraskan_nama_penandatangan(
+    data: dict[str, Any],
+    nama_bersih_ir: list[str],
+    perubahan: list[dict[str, Any]],
+) -> None:
+    """
+    Pulihkan `Nama Representative` dan `Daftar Penandatangan[].Nama` yang terbaca rusak OCR
+    bila cocok dengan nama bersih yang sudah muncul lebih awal di dokumen.
+    """
+    for p in ("Pihak Pertama", "Pihak Kedua"):
+        d = data.get(p) or {}
+        rep = d.get("Nama Representative")
+        if not isinstance(rep, str) or rep.strip().lower() in _NILAI_KOSONG_TTD:
+            continue
+        ref = cari_nama_serupa(rep, nama_bersih_ir)
+        if ref and ref != rep:
+            d["Nama Representative"] = ref
+            perubahan.append(
+                {
+                    "pihak": p,
+                    "jenis": "dipulihkan",
+                    "lama": rep,
+                    "baru": ref,
+                    "perusahaan": d.get("Nama Perusahaan"),
+                    "fields": [f"{p}.Nama Representative"],
+                }
+            )
+
+    referensi = list(nama_bersih_ir)
+    lihat = {r.lower() for r in referensi}
+    for p in ("Pihak Pertama", "Pihak Kedua"):
+        rep = (data.get(p) or {}).get("Nama Representative")
+        if isinstance(rep, str) and rep.strip().lower() not in _NILAI_KOSONG_TTD:
+            bersih = rep.strip()
+            if bersih.lower() not in lihat:
+                lihat.add(bersih.lower())
+                referensi.append(bersih)
+
+    daftar = data.get("Daftar Penandatangan")
+    if isinstance(daftar, list) and referensi:
+        for i, item in enumerate(daftar):
+            if not isinstance(item, dict):
+                continue
+            lama = item.get("Nama")
+            if not isinstance(lama, str) or lama.strip().lower() in _NILAI_KOSONG_TTD:
+                continue
+            ref = cari_nama_serupa(lama, referensi)
+            if ref and ref != lama:
+                item["Nama"] = ref
+                perubahan.append(
+                    {
+                        "pihak": "Daftar Penandatangan",
+                        "jenis": "dipulihkan",
+                        "lama": lama,
+                        "baru": ref,
+                        "perusahaan": None,
+                        "fields": [f"Daftar Penandatangan[{i}].Nama"],
+                    }
+                )
+
+
 def pasangkan_penandatangan(data: dict[str, Any], ir: Any) -> list[dict[str, Any]]:
     """
     Cocokkan wakil & jabatan kedua pihak dengan kolom tanda tangan; ubah `data` di tempat.
 
     Kembali: daftar perubahan {pihak, jenis, lama, baru, perusahaan} untuk catatan PM. Jenis
-    "diganti"/"diisi" bila kedua kolom ditemukan; "tak_pasti" bila kepala kolom tergabung
-    sehingga wakil isian LLM tidak bisa dicek (nilainya tidak diubah).
+    "diganti"/"diisi" bila kedua kolom ditemukan; "dipulihkan" bila nama rusak OCR diselaraskan
+    dengan penyebutan awal dokumen; "tak_pasti" bila kepala kolom tergabung sehingga wakil
+    isian LLM tidak bisa dicek (nilainya tidak diubah).
     """
     pihak = {p: data.get(p) or {} for p in ("Pihak Pertama", "Pihak Kedua")}
     perusahaan = {p: d.get("Nama Perusahaan") for p, d in pihak.items()}
+    nama_bersih_ir = _kumpulkan_nama_ir(ir)
     kolom = _kolom_ttd(ir, perusahaan)
     perubahan: list[dict[str, Any]] = []
     if not all(kolom.values()):
@@ -970,6 +1054,8 @@ def pasangkan_penandatangan(data: dict[str, Any], ir: Any) -> list[dict[str, Any
         for p, calon in _penandatangan_tunggal(ir, perusahaan).items():
             d = pihak[p]
             nama, jabatan = _calon_terbaik(calon, ir)
+            if nama and nama_bersih_ir:
+                nama = cari_nama_serupa(nama, nama_bersih_ir) or nama
             if nama and not d.get("Nama Representative"):
                 d["Nama Representative"] = nama
                 d["Jabatan"] = d.get("Jabatan") or jabatan
@@ -1004,6 +1090,14 @@ def pasangkan_penandatangan(data: dict[str, Any], ir: Any) -> list[dict[str, Any
                             "perusahaan": perusahaan[p],
                         }
                     )
+        _selaraskan_nama_penandatangan(data, nama_bersih_ir, perubahan)
+        if any(c["jenis"] != "tak_pasti" for c in perubahan):
+            logger.info(
+                "Penandatangan diselaraskan: "
+                + "; ".join(
+                    f"{c['pihak']} {c['jenis']}" for c in perubahan if c["jenis"] != "tak_pasti"
+                )
+            )
         return perubahan
     lain = {"Pihak Pertama": "Pihak Kedua", "Pihak Kedua": "Pihak Pertama"}
     for p, d in pihak.items():
@@ -1011,6 +1105,8 @@ def pasangkan_penandatangan(data: dict[str, Any], ir: Any) -> list[dict[str, Any
         di_sendiri = rep and any(_nama_sama(rep, n) for n, _ in kolom[p])
         di_lain = rep and any(_nama_sama(rep, n) for n, _ in kolom[lain[p]])
         nama, jabatan = _calon_terbaik(kolom[p], ir)
+        if nama and nama_bersih_ir:
+            nama = cari_nama_serupa(nama, nama_bersih_ir) or nama
         if not nama or di_sendiri:
             if di_sendiri and not d.get("Jabatan") and jabatan:
                 d["Jabatan"] = jabatan
@@ -1025,6 +1121,7 @@ def pasangkan_penandatangan(data: dict[str, Any], ir: Any) -> list[dict[str, Any
             nama,
             jabatan or (None if rep else d.get("Jabatan")),
         )
+    _selaraskan_nama_penandatangan(data, nama_bersih_ir, perubahan)
     if perubahan:
         logger.info(
             "Penandatangan dari kolom tanda tangan: "
