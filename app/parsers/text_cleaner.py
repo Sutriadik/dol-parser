@@ -20,6 +20,7 @@ Pipeline cleaning:
 """
 
 import re
+from collections import Counter
 from difflib import SequenceMatcher
 
 from app.parsers.table_converter import reformat_markdown_tables_in_text
@@ -287,8 +288,15 @@ _PAT_DIWAKILI = re.compile(
 )
 _PAT_NAMA = re.compile(
     r"(?:^|\n)[ \t]*(?:[-*][ \t]*)?\*{0,2}"
-    r"Nama(?:[ \t]+(?:Jelas|Lengkap|Wakil|Perwakilan))?\*{0,2}[ \t]*:[ \t]*"
+    r"Nama(?:[ \t]+(?:Jelas|Lengkap|Wakil|Perwakilan))?\*{0,2}"
+    r"(?:[ \t]*\n{1,2}[ \t]*|[ \t]*):[ \t]*"
     r"([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,4}?)" + _STOP_NAMA,
+)
+_PAT_NAMA_JABATAN_KOLOM = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*][ \t]*)?Nama[ \t]*\n{1,2}[ \t]*Jabatan[ \t]+"
+    r"([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,4}?)"
+    r"(?=[ \t]+(?:direktur|director|manager|manajer|kepala|wakil|ketua|sm\b|gm\b|vp\b))",
+    re.IGNORECASE,
 )
 _PAT_INDIVIDU = re.compile(
     r"(?:^|\n)[ \t]*(?:[-*][ \t]*)?(?:I{1,2}|[12])\.[ \t]*"
@@ -326,16 +334,34 @@ _BUKAN_NAMA = {
     "telkom",
     "indonesia",
     "kontrak",
+    "meterai",
+    "tempel",
+    "bandung",
+    "jakarta",
+    "medan",
+    "surabaya",
+    "hormat",
+    "kami",
+    "be",
+    "tel",
+    "mitra",
+    "tembusan",
+    "lampiran",
+    "total",
+    "subtotal",
+    "ppn",
 }
 _JABATAN_AWAL_TTD = re.compile(
-    r"^(?:direktur|direktor|director|dirut|manager|manajer|mgr|sm|gm|vp|evp|svp|senior|"
-    r"kepala|kabag|kasubag|ketua|sekretaris|pimpinan|presiden|komisaris|asman|staf|staff|"
-    r"officer|head|chief|koordinator|ppk|rektor|dekan|wakil|plt|pgs|pjs)(?:$|[^a-z])",
+    r"^(?:direktur|direktor|diektur|ditektur|director|dirut|manager|manajer|mgr|sm|gm|vp|"
+    r"evp|svp|senior|kepala|kabag|kasubag|ketua|sekretaris|pimpinan|presiden|komisaris|"
+    r"asman|staf|staff|officer|head|chief|koordinator|ppk|rektor|dekan|wakil|plt|pgs|"
+    r"pjs|ka\.?\s*bag)(?:$|[^a-z])",
     re.IGNORECASE,
 )
 _TTD_TRIGGER = re.compile(
-    r"(?:^|\n)(?:##\s*)?(?:PIHAK\s+(?:PERTAMA|KEDUA|KESATU)|Hormat\s+Kami\b|"
-    r"MITRA\s*,?\s*$|METERAI\b|TEMPEL\b|Demikian\s+(?:Kontrak|Perjanjian|Surat|Nota))",
+    r"(?:^|\n)(?:##\s*)?(?:[-*]\s*)?\*{0,2}(?:PIHAK\s+(?:PERTAMA|KEDUA|KESATU)|"
+    r"Hormat\s+Kami\b|MITRA\s*,?\s*$|METERAI\b|TEMPEL\b|"
+    r"Demikian\s+(?:Kontrak|Perjanjian|Surat|Nota))",
     re.IGNORECASE,
 )
 _LABEL_FORM_TTD = re.compile(
@@ -344,12 +370,24 @@ _LABEL_FORM_TTD = re.compile(
 )
 
 
-def _validasi_nama_konteks(teks: str) -> str | None:
+def _kata_huruf(teks: str) -> list[str]:
+    return [re.sub(r"[^a-z]", "", w.lower()) for w in teks.split() if re.search(r"[A-Za-z]", w)]
+
+
+def _bersih_ascii(teks: str) -> bool:
+    return (
+        bool(teks) and teks.isascii() and all(re.fullmatch(r"[A-Za-z.-]+", t) for t in teks.split())
+    )
+
+
+def _validasi_nama_konteks(teks: str, *, ascii_only: bool = False) -> str | None:
     bersih = re.sub(r"[*_]+", "", teks).strip(" ,.;:-")
     toks = bersih.split()
     if not (1 <= len(toks) <= 5):
         return None
     if any(re.search(r"\d|[@#$%^&*]", t) for t in toks):
+        return None
+    if ascii_only and not _bersih_ascii(" ".join(toks)):
         return None
     huruf = [re.sub(r"[^a-z]", "", t.lower()) for t in toks]
     if any(len(h) < 2 for h in huruf) or (set(huruf) & _BUKAN_NAMA):
@@ -365,7 +403,7 @@ def kumpulkan_nama_bersih(text: str) -> list[tuple[int, str]]:
     hasil: list[tuple[int, str]] = []
     terlihat: set[str] = set()
     kandidat = []
-    for pat in (_PAT_DIWAKILI, _PAT_NAMA, _PAT_INDIVIDU):
+    for pat in (_PAT_DIWAKILI, _PAT_NAMA, _PAT_NAMA_JABATAN_KOLOM, _PAT_INDIVIDU):
         for m in pat.finditer(t):
             kandidat.append((m.start(), m.group(1)))
     for pos, raw in sorted(kandidat, key=lambda x: x[0]):
@@ -377,17 +415,17 @@ def kumpulkan_nama_bersih(text: str) -> list[tuple[int, str]]:
 
 
 def _skor_mirip_nama(kandidat: str, ref: str) -> float:
-    wc = [re.sub(r"[^a-z]", "", w.lower()) for w in kandidat.split() if re.search(r"[A-Za-z]", w)]
-    wr = [re.sub(r"[^a-z]", "", w.lower()) for w in ref.split() if re.search(r"[A-Za-z]", w)]
-    if not wc or not wr:
+    wc, wr = _kata_huruf(kandidat), _kata_huruf(ref)
+    if not wc or not wr or wc == wr:
         return 0.0
     ca, cr = "".join(wc), "".join(wr)
-    if not ca or not cr or ca == cr:
+    if not ca or not cr:
         return 0.0
     full = SequenceMatcher(None, ca, cr).ratio()
     if len(wc) == len(wr) == 1:
         return full if len(cr) >= 5 and full >= 0.80 else 0.0
-    if len(wc) == 1 and len(wr) >= 2:
+    if len(wc) < len(wr) and len(wr) >= 2:
+        # Nama yang menempel akibat OCR (mis. "Mohamad'VeniRaharja" vs "Mohamad Veni Raharja")
         return full if full >= 0.85 else 0.0
     if len(wc) != len(wr):
         return 0.0
@@ -406,18 +444,23 @@ def _skor_mirip_nama(kandidat: str, ref: str) -> float:
 def cari_nama_serupa(kandidat: str, referensi: list[str]) -> str | None:
     """
     Cari nama bersih di `referensi` yang merupakan orang yang sama dengan `kandidat` yang
-    rusak dibaca OCR (tertimpa meterai/tanda tangan). Mengembalikan None bila sudah identik,
-    berbeda orang, atau seri/ambigu dengan lebih dari satu referensi.
+    rusak dibaca OCR (tertimpa meterai/tanda tangan). Mengembalikan None bila sudah identik
+    bersih, berbeda orang, atau seri/ambigu dengan lebih dari satu referensi.
     """
     if not kandidat or not referensi:
         return None
     if sum(c.isdigit() for c in kandidat) > 2:
         return None
-    ca = re.sub(r"[^a-z]", "", kandidat.lower())
-    if len(ca) < 3:
+    wc = _kata_huruf(kandidat)
+    if len("".join(wc)) < 3:
         return None
-    if any(re.sub(r"[^a-z]", "", r.lower()) == ca for r in referensi if r):
-        return None
+    persis = [r for r in referensi if r and _kata_huruf(r) == wc]
+    if persis:
+        if _bersih_ascii(kandidat):
+            return None
+        terbaik = persis[0]
+        huruf_kandidat = re.sub(r"[^A-Za-z]", "", kandidat)
+        return terbaik.upper() if huruf_kandidat.isupper() else terbaik
     kandidat_skor = [(_skor_mirip_nama(kandidat, ref), ref) for ref in referensi if ref]
     lolos = [(s, r) for s, r in kandidat_skor if s > 0]
     if not lolos:
@@ -430,10 +473,7 @@ def cari_nama_serupa(kandidat: str, referensi: list[str]) -> str | None:
     return terbaik.upper() if huruf_kandidat.isupper() else terbaik
 
 
-def pulihkan_baris_penandatangan(line: str, referensi: list[str]) -> str:
-    """Pulihkan potongan nama di satu baris tanda tangan bila cocok dengan referensi awal."""
-    if not line or not referensi:
-        return line
+def _pecah_baris_ttd(line: str) -> tuple[str, str, list[str], list[str], str]:
     indent = line[: len(line) - len(line.lstrip(" \t"))]
     s = line[len(indent) :].rstrip("\r\n")
     eol = line[len(indent) + len(s) :]
@@ -446,51 +486,86 @@ def pulihkan_baris_penandatangan(line: str, referensi: list[str]) -> str:
     cut = next(
         (i for i, t in enumerate(toks) if _JABATAN_AWAL_TTD.match(t.strip(".,:;()"))), len(toks)
     )
-    nama_bagian = " ".join(toks[:cut]).strip(" ,.-_")
-    if not (1 <= len(nama_bagian.split()) <= 5):
+    return indent, pembungkus, toks[:cut], toks[cut:], eol
+
+
+def _ada_derau_stempel(nama_toks: list[str]) -> bool:
+    if not nama_toks:
+        return False
+    if not _bersih_ascii(" ".join(nama_toks)):
+        return True
+    if any(len(re.sub(r"[^A-Za-z]", "", t)) < 2 for t in nama_toks):
+        return True
+    huruf = [t for t in nama_toks if re.search(r"[A-Za-z]", t)]
+    return bool(huruf and 0.5 <= sum(t.isupper() for t in huruf) / len(huruf) < 1.0)
+
+
+def pulihkan_baris_penandatangan(
+    line: str,
+    referensi: list[str],
+    *,
+    hanya_jika_berderau: bool = False,
+) -> str:
+    """Pulihkan potongan nama di satu baris tanda tangan bila cocok dengan referensi."""
+    if not line or not referensi:
         return line
-    ganti = cari_nama_serupa(nama_bagian, referensi)
-    if not ganti:
+    indent, pembungkus, nama_toks, sisa_toks, eol = _pecah_baris_ttd(line)
+    if not nama_toks:
         return line
-    sisa = " ".join(toks[cut:])
-    isi_baru = f"{ganti} {sisa}".strip() if sisa else ganti
-    return f"{indent}{pembungkus}{isi_baru}{pembungkus}{eol}"
+    berderau = _ada_derau_stempel(nama_toks)
+    varian = [nama_toks]
+    tanpa_tunggal = [t for t in nama_toks if len(re.sub(r"[^A-Za-z]", "", t)) >= 2]
+    if tanpa_tunggal and tanpa_tunggal != nama_toks:
+        varian.append(tanpa_tunggal)
+    huruf_toks = [t for t in nama_toks if re.search(r"[A-Za-z]", t)]
+    if huruf_toks and sum(t.isupper() for t in huruf_toks) / len(huruf_toks) >= 0.5:
+        kapital = [t for t in nama_toks if re.search(r"[A-Za-z]", t) and t.isupper()]
+        if kapital and kapital != nama_toks:
+            varian.append(kapital)
+
+    for var in varian:
+        nama_bagian = " ".join(var).strip(" ,.-_")
+        if not (1 <= len(nama_bagian.split()) <= 5):
+            continue
+        ganti = cari_nama_serupa(nama_bagian, referensi)
+        if not ganti:
+            continue
+        if (
+            hanya_jika_berderau
+            and not berderau
+            and len(_kata_huruf(nama_bagian)) >= len(_kata_huruf(ganti))
+        ):
+            continue
+        sisa = " ".join(sisa_toks)
+        isi_baru = f"{ganti} {sisa}".strip() if sisa else ganti
+        return f"{indent}{pembungkus}{isi_baru}{pembungkus}{eol}"
+    return line
 
 
 def pulihkan_nama_penandatangan(text: str, referensi: list[str] | None = None) -> str:
     """
-    Pulihkan nama penandatangan di area tanda tangan yang rusak OCR dengan mencocokkannya
-    terhadap nama bersih yang sudah disebut lebih awal di dokumen yang sama.
+    Pulihkan nama penandatangan di area tanda tangan yang rusak OCR menggunakan penyebutan
+    bersih dari blok identitas (`diwakili oleh`, `Nama :`), konsensus tanda tangan, atau
+    salinan tanda tangan bersih yang muncul lebih awal bila baris terdeteksi berderau.
     """
     if not text:
         return text
-    refs_berposisi = None if referensi is not None else kumpulkan_nama_bersih(text)
-    if referensi is None and not refs_berposisi:
-        return text
 
     lines = text.splitlines(keepends=True)
-    hasil: list[str] = []
-    pos_t = 0
+    di_area_ttd: list[bool] = []
     in_ttd = 0
-
     for idx, raw_line in enumerate(lines):
-        len_t = len(_CAMEL_OCR.sub(r"\1 \2", raw_line))
         s = raw_line.strip()
         if _TTD_TRIGGER.search(s):
             in_ttd = 16
-            hasil.append(raw_line)
-            pos_t += len_t
+            di_area_ttd.append(False)
             continue
-
         di_jendela = in_ttd > 0
         if in_ttd > 0:
             in_ttd -= 1
-
         if not s or len(s) > 80 or s.startswith(("<!--", "|", "#")) or _LABEL_FORM_TTD.match(s):
-            hasil.append(raw_line)
-            pos_t += len_t
+            di_area_ttd.append(False)
             continue
-
         sebelum_jabatan = False
         if not di_jendela:
             dilihat = 0
@@ -506,20 +581,55 @@ def pulihkan_nama_penandatangan(text: str, referensi: list[str] | None = None) -
                     break
                 if dilihat >= 3:
                     break
+        di_area_ttd.append(di_jendela or sebelum_jabatan)
 
-        if di_jendela or sebelum_jabatan:
-            refs = (
-                [nama for rpos, nama in refs_berposisi if rpos < pos_t]
-                if refs_berposisi is not None
-                else list(referensi or [])
-            )
-            if refs:
-                hasil.append(pulihkan_baris_penandatangan(raw_line, refs))
-                pos_t += len_t
+    if referensi is not None:
+        primer = list(referensi)
+    else:
+        struct_refs = [n for _, n in kumpulkan_nama_bersih(text)]
+        ttd_bersih: list[str] = []
+        for raw_line, is_ttd in zip(lines, di_area_ttd):
+            if not is_ttd:
                 continue
+            _, _, nama_toks, _, _ = _pecah_baris_ttd(raw_line)
+            if not _ada_derau_stempel(nama_toks):
+                calon = _validasi_nama_konteks(" ".join(nama_toks), ascii_only=True)
+                if calon and 2 <= len(calon.split()) <= 4:
+                    ttd_bersih.append(calon)
+        frek = Counter(" ".join(_kata_huruf(x)) for x in ttd_bersih)
+        primer = list(struct_refs)
+        for calon in ttd_bersih:
+            kunci = " ".join(_kata_huruf(calon))
+            if frek[kunci] < 2:
+                continue
+            if not any(
+                _kata_huruf(calon) == _kata_huruf(s)
+                or _skor_mirip_nama(calon, s) > 0
+                or _skor_mirip_nama(s, calon) > 0
+                for s in primer
+            ):
+                primer.append(calon)
 
-        hasil.append(raw_line)
-        pos_t += len_t
+    awal_bersih: list[str] = []
+    hasil: list[str] = []
+    for raw_line, is_ttd in zip(lines, di_area_ttd):
+        if not is_ttd:
+            hasil.append(raw_line)
+            continue
+        tetap = pulihkan_baris_penandatangan(raw_line, primer) if primer else raw_line
+        if tetap == raw_line and referensi is None and awal_bersih:
+            tetap = pulihkan_baris_penandatangan(raw_line, awal_bersih, hanya_jika_berderau=True)
+        if tetap == raw_line and referensi is None:
+            _, _, nama_toks, _, _ = _pecah_baris_ttd(raw_line)
+            if not _ada_derau_stempel(nama_toks):
+                calon = _validasi_nama_konteks(" ".join(nama_toks), ascii_only=True)
+                if (
+                    calon
+                    and 2 <= len(calon.split()) <= 4
+                    and calon.lower() not in {x.lower() for x in awal_bersih}
+                ):
+                    awal_bersih.append(calon)
+        hasil.append(tetap)
 
     return "".join(hasil)
 

@@ -275,12 +275,70 @@ class TestPulihkanNamaPenandatangan:
         assert "Bagastama" in hasil
         assert "Budi Santoso" in hasil
 
-    def test_nama_yang_muncul_setelah_ttd_tidak_dipakai_mundur(self):
+    def test_pakta_integritas_halaman_akhir_memulihkan_ttd_sph_halaman_awal(self):
         from app.parsers.text_cleaner import pulihkan_nama_penandatangan
 
-        teks = "PIHAK PERTAMA\n\nSiti Rahmabrit\nDirektur\n\nLampiran\nNama : Siti Rahmawati\n"
+        teks_label_titik_dua = (
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "_Siti Rahmowati Direktur_\n\n"
+            "PAKTA INTEGRITAS\n"
+            "- Nama : Siti Rahmawati\n"
+        )
+        assert "_Siti Rahmawati Direktur_" in pulihkan_nama_penandatangan(teks_label_titik_dua)
+
+        teks_kolom_pakta = (
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "_Siti Rahmowati Direktur_\n\n"
+            "PAKTA INTEGRITAS\n"
+            "- Nama\n\n"
+            "Jabatan Siti Rahmawati Direktur\n"
+        )
+        assert "_Siti Rahmawati Direktur_" in pulihkan_nama_penandatangan(teks_kolom_pakta)
+
+    def test_pulihkan_spk_multiline_bast_dan_sph_tanpa_mukadimah(self):
+        from app.parsers.text_cleaner import pulihkan_nama_penandatangan
+
+        spk = (
+            "Nama\n\n: Andi Wijaya Saputra\n\n"
+            "Jabatan\n\n: Direktur Operasional\n\n"
+            "PIHAK PERTAMA\n\n"
+            "Andi'WijayaSaputra Diektur Operasional\n"
+        )
+        assert "Andi Wijaya Saputra Diektur Operasional" in clean_ocr_text(spk)
+
+        bast = (
+            "Yang bertanda tangan:\n"
+            "Nama : Andi Wijaya Saputra\n\n"
+            "PIHAK PERTAMA\n"
+            "X ANDI WIJAYA SAPUTR/\n"
+            "Direktur\n"
+        )
+        hasil_bast = pulihkan_nama_penandatangan(bast)
+        assert "ANDI WIJAYA SAPUTRA\nDirektur" in hasil_bast
+        assert "SAPUTR/" not in hasil_bast
+
+        sph = (
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "_Siti Rahmawati Direktur_\n\n"
+            "Lampiran Harga\n"
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "_Siti Rahmafo - U Direktur_\n"
+        )
+        hasil_sph = pulihkan_nama_penandatangan(sph)
+        assert "_Siti Rahmafo - U Direktur_" not in hasil_sph
+        assert hasil_sph.count("_Siti Rahmawati Direktur_") == 2
+
+    def test_tanpa_mukadimah_tidak_menimpa_salinan_bersih_dengan_salinan_terpotong(self):
+        from app.parsers.text_cleaner import pulihkan_nama_penandatangan
+
+        teks = (
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "Siti Rahmawat\nDirektur\n\n"
+            "Hormat Kami, PT CONTOH TEKNOLOGI\n\n"
+            "Siti Rahmawati\nDirektur\n"
+        )
         hasil = pulihkan_nama_penandatangan(teks)
-        assert "Siti Rahmabrit" in hasil
+        assert "Siti Rahmawati\nDirektur" in hasil
 
 
 if __name__ == "__main__":

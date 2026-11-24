@@ -453,16 +453,20 @@ class DoclingParser:
             )
 
         # 4. Gabung baris senada berdekatan, tandai blok attestation (tanda tangan), dan
-        #    urutkan ala urutan baca per halaman.
+        #    urutkan ala urutan baca per halaman. Dua pass lintas halaman: kumpulkan semua
+        #    nama bersih dari konteks non-tanda-tangan (termasuk Pakta Integritas di halaman
+        #    akhir), baru pulihkan blok attestation yang tertimpa meterai.
         pages_structure = []
         full_markdown = ""
         penata_list = PenataList()  # tingkat list berlanjut antar-halaman
         md_halaman: dict[int, str] = {}
         nama_bersih_dokumen: list[str] = []
         nama_bersih_lihat: set[str] = set()
+        halaman_diproses: list[tuple[int, list[DraftBlock]]] = []
 
         for p_no in sorted(page_drafts):
             processed = process_page_blocks(page_drafts[p_no])
+            halaman_diproses.append((p_no, processed))
             for draft in processed:
                 if draft.type == "attestation" or not draft.text:
                     continue
@@ -471,6 +475,7 @@ class DoclingParser:
                         nama_bersih_lihat.add(nama.lower())
                         nama_bersih_dokumen.append(nama)
 
+        for p_no, processed in halaman_diproses:
             if nama_bersih_dokumen:
                 for draft in processed:
                     if draft.type != "attestation" or not draft.text:
@@ -482,7 +487,7 @@ class DoclingParser:
                     if teks_baru != draft.text:
                         logger.info(
                             f"Nama penandatangan di blok tanda tangan hlm {p_no} "
-                            f"dipulihkan dari konteks awal: {teks_baru!r}"
+                            f"dipulihkan dari konteks: {teks_baru!r}"
                         )
                         draft.text = teks_baru
                         for sub in draft.atomic or []:

@@ -410,3 +410,33 @@ def test_daftar_penandatangan_orang_berbeda_tidak_tertukar():
 
     assert data["Daftar Penandatangan"][0]["Nama"] == "Budi Hartono"
     assert perubahan == []
+
+
+def test_spk_label_nama_multibaris_memulihkan_penandatangan_menempel():
+    data = _data(rep1="Andi'WijayaSaputra", jab1="Diektur Operasional", rep2="Siti Rahmawati")
+    ir = _ir(
+        (
+            1,
+            [
+                _blok(
+                    0,
+                    "Nama\n\n: Andi Wijaya Saputra\n\nJabatan\n\n: Direktur Operasional",
+                    0.10,
+                    0.20,
+                    0.85,
+                    0.28,
+                    page=1,
+                )
+            ],
+        ),
+        _ttd_dua_kolom(
+            page=2,
+            kiri="Andi'WijayaSaputra Diektur Operasional",
+            kanan="Siti Rahmawati Direktur",
+        ),
+    )
+
+    perubahan = pasangkan_penandatangan(data, ir)
+
+    assert data["Pihak Pertama"]["Nama Representative"] == "Andi Wijaya Saputra"
+    assert any(p["pihak"] == "Pihak Pertama" and p["jenis"] == "dipulihkan" for p in perubahan)
