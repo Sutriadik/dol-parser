@@ -51,7 +51,7 @@ NOCODB_API_TOKEN=<token>
 
 ```bash
 make buat-base                     # atau: make buat-base JUDUL="DOL Schema uji"
-# -> base "DOL Schema 2026.10.5" + 10 tabel + 9 relasi Link, lalu mencetak:
+# -> base "DOL Schema 2026.11.1" + 19 tabel + relasi Link, lalu mencetak:
 #    NOCODB_BASE_ID=...
 #    NOCODB_TABLE_IDS=document:...,contract:...,...,field_review:...
 ```
@@ -105,7 +105,9 @@ namanya. Field yang sudah diputuskan hilang dari Antrean PM.
 | Dokumen | **Beranda PM** | satu baris per dokumen: Status Pemeriksaan, Progres (%), jumlah field Perlu Dicek dan Sudah Diputuskan |
 | Hasil Ekstraksi | **Antrean PM** | status `bertentangan`, `tidak_ada_di_dokumen`, `perlu_dicek` yang belum diputuskan, dikelompokkan per Dokumen lalu Bagian, paling berisiko di atas. Rincian item tidak diulang di sini |
 | Hasil Ekstraksi | **Harga Wajib Dicek** | subtotal, PPN, total, terbilang, apa pun statusnya (harga selalu diverifikasi manusia) |
+| Hasil Ekstraksi | **Klausul Wajib Dicek** | seluruh field bagian klausul (`Syarat Serah Terima`, `Syarat Lampiran Wajib BAST`, `Klausul Jaminan`) apa pun status buktinya, dengan tombol **Putuskan** |
 | Hasil Ekstraksi | **Semua Field per Dokumen** | semua field, dikelompokkan per Dokumen dan Bagian |
+| Syarat Kontrak | **Syarat & Klausul Kontrak** | ringkasan jenis syarat (`syarat_serah_terima`, `boleh_parsial`, `lampiran_wajib`), rujukan pasal, teks syarat, halaman, dan kutipan per kontrak |
 | Dokumen | **Dokumen Masuk** | terbaru di atas, dengan Mutu Pembacaan dan Catatan Validasi; Isi Dokumen disembunyikan |
 | Rincian SPH | **Verifikasi SPH per Baris** | grid verifikasi (briefing Bulan 3): satu baris penawaran per baris grid, Cek Hitung, Keputusan, tombol Cek Baris |
 | Rincian Kontrak | **Verifikasi Kontrak per Baris** | sama, untuk BoQ kontrak |

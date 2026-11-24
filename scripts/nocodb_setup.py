@@ -288,16 +288,28 @@ def _buat_relasi(
             f"{base_url}/api/v2/meta/columns/{fk['id']}", headers=_headers(), json=ubah
         ).raise_for_status()
         # Kolom balik di tabel induk diberi nama tabel anaknya, bukan nama jamak buatan NocoDB.
+        # Untuk relasi ke tabel sendiri (mis. sph.supersedes_sph_id -> sph), kolom balik berada
+        # di tabel yang sama sehingga harus mengecualikan kolom bt dan memakai judul berbeda.
+        baru_induk = _kolom(client, base_url, ids[induk])
         balik = next(
-            c
-            for i, c in _kolom(client, base_url, ids[induk]).items()
-            if i not in sebelum_induk and c["uidt"] in _LINK_UIDT
+            (
+                c
+                for i, c in baru_induk.items()
+                if i not in sebelum_induk
+                and c["uidt"] in _LINK_UIDT
+                and (c.get("colOptions") or {}).get("type") != "bt"
+            ),
+            None,
         )
-        client.patch(
-            f"{base_url}/api/v2/meta/columns/{balik['id']}",
-            headers=_headers(),
-            json={"title": spec[anak]["title"], "uidt": balik["uidt"]},
-        ).raise_for_status()
+        if balik is not None:
+            judul_balik = (
+                f"{spec[anak]['title']} Pengganti" if anak == induk else spec[anak]["title"]
+            )
+            client.patch(
+                f"{base_url}/api/v2/meta/columns/{balik['id']}",
+                headers=_headers(),
+                json={"title": judul_balik, "uidt": balik["uidt"]},
+            ).raise_for_status()
         print(f"   🔗 {spec[anak]['title']:22} → {spec[induk]['title']} ({f['title']})")
 
 

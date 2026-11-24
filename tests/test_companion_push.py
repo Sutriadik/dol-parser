@@ -480,3 +480,113 @@ def test_tampilan_klausul_wajib_dicek_dan_syarat_kontrak():
         "contract_requirement.evidence_quote",
     ):
         assert kolom_syarat[col]["show"] is True
+
+
+def test_buat_relasi_ke_tabel_sendiri_tidak_bertabrakan_judul():
+    """Relasi sph.supersedes_sph_id -> sph membuat kolom bt & hm di tabel yang sama."""
+    from dol_schema import to_nocodb_fields
+    from scripts import nocodb_setup as ns
+
+    spec = to_nocodb_fields()["tables"]
+    ids = {nama: f"tbl_{nama}" for nama in spec}
+    nama_dari_id = {tid: nama for nama, tid in ids.items()}
+
+    kolom_tabel = {}
+    for nama, s in spec.items():
+        fk = ns._relasi(nama)
+        kolom_tabel[nama] = [
+            {
+                "id": f"{nama}.{f['column_name']}",
+                "column_name": f["column_name"],
+                "title": f["title"],
+                "uidt": f["uidt"],
+            }
+            for f in s["columns"]
+            if f["column_name"] not in fk
+        ]
+
+    seq = {"n": 0}
+    post_calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bagian = request.url.path.split("/")[4:]  # setelah /api/v2/meta
+        body = json.loads(request.content) if request.content else None
+        m = request.method
+        if bagian[0] == "tables" and len(bagian) == 2 and m == "GET":
+            return httpx.Response(200, json={"columns": kolom_tabel[nama_dari_id[bagian[1]]]})
+        if bagian[0] == "tables" and bagian[2] == "columns" and m == "POST":
+            anak = nama_dari_id[bagian[1]]
+            induk = nama_dari_id[body["parentId"]]
+            seq["n"] += 1
+            k = seq["n"]
+            post_calls.append((anak, induk, body["title"]))
+            kolom_tabel[anak].append(
+                {
+                    "id": f"{anak}.bt.{k}",
+                    "column_name": f"nc_bt_{k}",
+                    "title": body["title"],
+                    "uidt": "LinkToAnotherRecord",
+                    "colOptions": {"type": "bt", "fk_related_model_id": body["parentId"]},
+                }
+            )
+            kolom_tabel[anak].append(
+                {
+                    "id": f"{anak}.fk.{k}",
+                    "column_name": f"nc_fk_{k}",
+                    "title": f"nc_fk_{k}",
+                    "uidt": "ForeignKey",
+                }
+            )
+            kolom_tabel[induk].append(
+                {
+                    "id": f"{induk}.hm.{k}",
+                    "column_name": f"nc_hm_{k}",
+                    "title": "Links",
+                    "uidt": "Links",
+                    "colOptions": {"type": "hm", "fk_related_model_id": body["childId"]},
+                }
+            )
+            return httpx.Response(200, json={})
+        if bagian[0] == "columns" and m == "PATCH":
+            cid = bagian[1]
+            pemilik = next(
+                nama for nama, daftar in kolom_tabel.items() if any(c["id"] == cid for c in daftar)
+            )
+            judul_baru = body.get("title")
+            if judul_baru and any(
+                c["id"] != cid and c["title"] == judul_baru for c in kolom_tabel[pemilik]
+            ):
+                return httpx.Response(
+                    400, json={"msg": f"Judul kolom duplikat di {pemilik}: {judul_baru}"}
+                )
+            for c in kolom_tabel[pemilik]:
+                if c["id"] == cid:
+                    c.update({k: v for k, v in body.items() if k in ("title", "description")})
+            return httpx.Response(200, json={})
+        return httpx.Response(405)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        ns._buat_relasi(client, "http://uji", "sph", ids, spec)
+        jumlah_awal = len(post_calls)
+        ns._buat_relasi(client, "http://uji", "sph", ids, spec)
+
+    assert jumlah_awal == 3
+    assert len(post_calls) == jumlah_awal  # pemanggilan kedua idempoten
+
+    kol_sph = kolom_tabel["sph"]
+    judul_sph = [c["title"] for c in kol_sph]
+    assert len(judul_sph) == len(set(judul_sph))  # tidak ada judul kembar
+    assert "Menggantikan SPH" in judul_sph
+    assert any(
+        c["uidt"] == "LinkToAnotherRecord"
+        and (c.get("colOptions") or {}).get("type") == "bt"
+        and (c.get("colOptions") or {}).get("fk_related_model_id") == ids["sph"]
+        and c["title"] == "SPH Vendor"
+        for c in kol_sph
+    )
+    assert any(
+        c["uidt"] == "Links"
+        and (c.get("colOptions") or {}).get("type") == "hm"
+        and c["title"] == "SPH Vendor Pengganti"
+        for c in kol_sph
+    )
