@@ -329,6 +329,10 @@ def _nocodb_meta_palsu():
             catatan["kolom_baru"][cid] = body
             return httpx.Response(200, json={})
         if bagian[0] == "columns":
+            if m == "DELETE":
+                cid = bagian[1]
+                for daftar in kolom_tabel.values():
+                    daftar[:] = [c for c in daftar if c["id"] != cid]
             return httpx.Response(200, json={})
         if bagian[0] == "tables" and bagian[2] == "views":
             ada = [v for v in catatan["views"].values() if v["tabel"] == bagian[1]]
@@ -601,8 +605,7 @@ def test_tampilan_banding_harga_dan_arah_kontrak():
     assert catatan["kolom_baru"]["sph_item.v.Vendor"]["uidt"] == "Lookup"
     assert catatan["kolom_baru"]["sph_item.v.Arah SPH"]["uidt"] == "Lookup"
     assert catatan["kolom_baru"]["sph_item.v.Revisi SPH"]["uidt"] == "Lookup"
-    hps = catatan["kolom_baru"]["sph_item.v.HPS Satuan"]
-    assert hps["uidt"] == "Rollup" and hps["rollup_function"] == "max"
+    assert catatan["kolom_baru"]["sph_item.v.HPS Satuan"]["uidt"] == "Lookup"
     assert "formula_raw" in catatan["kolom_baru"]["sph_item.v.Selisih HPS"]
     assert "formula_raw" in catatan["kolom_baru"]["sph_item.v.Status HPS"]
 
@@ -681,3 +684,16 @@ def test_tambah_kolom_kurang_pada_base_lama():
     assert len(ditambah_api) == 1
     assert ditambah_api[0]["column_name"] == "direction"
     assert ditambah_api[0]["title"] == "Arah"
+
+
+def test_rollup_hanya_dipakai_pada_relasi_ke_anak():
+    """Di NocoDB, relasi bt ke tabel induk harus memakai Lookup; Rollup atas relasi bt
+    membuat formula yang merujuknya ditolak (400 ERR_UNSUPPORTED_RELATION)."""
+    from scripts import nocodb_setup as ns
+
+    for k in ns.KOLOM_TAMPILAN:
+        if "rollup" not in k:
+            continue
+        induk_bt = set(ns._relasi(k["tabel"]).values())
+        relasi = k["rollup"][0].lstrip("@")
+        assert relasi not in induk_bt, f"{k['tabel']}.{k['judul']} memakai Rollup atas relasi bt"

@@ -575,19 +575,19 @@ KOLOM_TAMPILAN += [
     {
         "tabel": "sph_item",
         "judul": "HPS Satuan",
-        "rollup": ("@procurement_item", "budget_unit_price", "max"),
+        "lookup": ("@procurement_item", "budget_unit_price"),
     },
     {
         "tabel": "sph_item",
         "judul": "Selisih HPS",
-        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), {HPS Satuan} == 0, ISBLANK({{unit_price}})), "", '
-        "ROUND({{unit_price}} - {HPS Satuan}, 0))",
+        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), ISBLANK({{unit_price}})), "", '
+        "ROUND({{unit_price}} - ({HPS Satuan} * 1), 0))",
     },
     {
         "tabel": "sph_item",
         "judul": "Status HPS",
-        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), {HPS Satuan} == 0, ISBLANK({{unit_price}})), "", '
-        'IF(ROUND({{unit_price}}, 0) <= ROUND({HPS Satuan}, 0), "masuk HPS", "di atas HPS"))',
+        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), ISBLANK({{unit_price}})), "", '
+        'IF(ROUND({{unit_price}}, 0) <= ROUND({HPS Satuan} * 1, 0), "masuk HPS", "di atas HPS"))',
     },
 ]
 
@@ -930,14 +930,19 @@ def _buat_kolom_tampilan(
             if fungsi:
                 body["rollup_function"] = fungsi[0]
         if ada is not None:
-            # Kolom hitungan buatan skrip ini: rumus yang diperbaiki ikut terpasang saat
-            # dijalankan ulang. Lookup/Rollup tidak berubah bentuk, jadi dibiarkan.
-            lama = (ada.get("colOptions") or {}).get("formula_raw")
-            if "formula_raw" in body and lama is not None and lama != body["formula_raw"]:
-                client.patch(
-                    f"{base_url}/api/v2/meta/columns/{ada['id']}", headers=_headers(), json=body
+            if ada.get("uidt") != body["uidt"]:
+                client.delete(
+                    f"{base_url}/api/v2/meta/columns/{ada['id']}", headers=_headers()
                 ).raise_for_status()
-            continue
+            else:
+                # Kolom hitungan buatan skrip ini: rumus yang diperbaiki ikut terpasang saat
+                # dijalankan ulang. Lookup/Rollup tidak berubah bentuk, jadi dibiarkan.
+                lama = (ada.get("colOptions") or {}).get("formula_raw")
+                if "formula_raw" in body and lama is not None and lama != body["formula_raw"]:
+                    client.patch(
+                        f"{base_url}/api/v2/meta/columns/{ada['id']}", headers=_headers(), json=body
+                    ).raise_for_status()
+                continue
         r = client.post(
             f"{base_url}/api/v2/meta/tables/{tid}/columns", headers=_headers(), json=body
         )
