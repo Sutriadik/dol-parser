@@ -1,7 +1,7 @@
 # Menyiapkan NocoDB & mengirim hasil parser
 
 Satu pertanyaan: **apa yang harus disiapkan supaya hasil parser masuk NocoDB dan bisa
-dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.11.1`; untuk PostgreSQL lihat `SETUP_POSTGRES.md`);
+dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.11.2`; untuk PostgreSQL lihat `SETUP_POSTGRES.md`);
 jangan membuat tabel dengan tangan.
 
 Semua perintah dijalankan dari folder `dol-parser/`, setelah memuat `.env`:
@@ -51,7 +51,7 @@ NOCODB_API_TOKEN=<token>
 
 ```bash
 make buat-base                     # atau: make buat-base JUDUL="DOL Schema uji"
-# -> base "DOL Schema 2026.11.1" + 19 tabel + relasi Link, lalu mencetak:
+# -> base "DOL Schema 2026.11.2" + 19 tabel + relasi Link, lalu mencetak:
 #    NOCODB_BASE_ID=...
 #    NOCODB_TABLE_IDS=document:...,contract:...,...,field_review:...
 ```
@@ -108,6 +108,9 @@ namanya. Field yang sudah diputuskan hilang dari Antrean PM.
 | Hasil Ekstraksi | **Klausul Wajib Dicek** | seluruh field bagian klausul (`Syarat Serah Terima`, `Syarat Lampiran Wajib BAST`, `Klausul Jaminan`) apa pun status buktinya, dengan tombol **Putuskan** |
 | Hasil Ekstraksi | **Semua Field per Dokumen** | semua field, dikelompokkan per Dokumen dan Bagian |
 | Syarat Kontrak | **Syarat & Klausul Kontrak** | ringkasan jenis syarat (`syarat_serah_terima`, `boleh_parsial`, `lampiran_wajib`), rujukan pasal, teks syarat, halaman, dan kutipan per kontrak |
+| Kontrak | **Daftar Kontrak (Pelanggan & Mitra)** | ringkasan kontrak/PKS/SPK dua arah dikelompokkan per `Arah` (`dari_pelanggan` vs `ke_vendor`), lengkap dengan jenis, nilai, periode, dan rekening penerima |
+| SPH Vendor | **Penawaran Vendor Masuk** | daftar penawaran dengan `Arah = masuk_dari_vendor` agar penawaran terbitan BUT ke klien tidak bercampur dengan penawaran vendor |
+| Rincian SPH | **Banding Harga Vendor** | tabel banding harga (*price matching*) antar-vendor yang dikelompokkan per BoQ Permintaan dan diurutkan dari `Harga Satuan` termurah, lengkap dengan `Vendor`, `HPS Satuan`, `Selisih HPS`, dan `Status HPS` |
 | Dokumen | **Dokumen Masuk** | terbaru di atas, dengan Mutu Pembacaan dan Catatan Validasi; Isi Dokumen disembunyikan |
 | Rincian SPH | **Verifikasi SPH per Baris** | grid verifikasi (briefing Bulan 3): satu baris penawaran per baris grid, Cek Hitung, Keputusan, tombol Cek Baris |
 | Rincian Kontrak | **Verifikasi Kontrak per Baris** | sama, untuk BoQ kontrak |
@@ -118,8 +121,9 @@ Kolom hitungan yang ditambahkan (tidak menyimpan data, `--compare-schema` melewa
 Field (nama ramah, mis. "Baris 2 · Harga Satuan"), Bagian, Berisiko, Urutan Risiko,
 Keputusan, Jumlah Keputusan, Putuskan di Hasil Ekstraksi; Jumlah Field, Sudah Diputuskan,
 Perlu Dicek, Progres, Status Pemeriksaan di Dokumen; Dokumen Asal, Cek Hitung, Keputusan,
-Jumlah Keputusan, Cek Baris di Rincian SPH dan Rincian Kontrak. Status Bukti dan Keputusan
-diberi warna sesuai `docs/proyek/08_UI_UX.md` §2. Tampilan PM dikunci supaya susunannya tidak
+Jumlah Keputusan, Cek Baris di Rincian SPH dan Rincian Kontrak; serta kolom banding harga
+(Vendor, Arah SPH, Revisi SPH, HPS Satuan, Selisih HPS, Status HPS) di Rincian SPH. Status
+Bukti, Keputusan, dan Arah Kontrak/SPH diberi warna sesuai `docs/proyek/08_UI_UX.md` §2. Tampilan PM dikunci supaya susunannya tidak
 berubah tanpa sengaja; datanya tetap bisa diisi.
 
 Yang perlu diketahui:

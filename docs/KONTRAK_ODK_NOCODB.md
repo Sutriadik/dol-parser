@@ -3,7 +3,7 @@
 Menjawab tiga pertanyaan yang selama ini menggantung: **bagaimana ODK tahu baris BoQ mana
 yang dibuktikan**, **bagaimana foto dan isian formulir masuk ke tabel**, dan **siapa yang
 me-review**. Tabel tujuan: `site_visit`, `evidence_unit`, `evidence_file`, `evidence_rule`
-(dol-schema `companion-2026.11.1`). Pemilik formulir dan compiler: Network Engineer; pemilik
+(dol-schema `companion-2026.11.2`). Pemilik formulir dan compiler: Network Engineer; pemilik
 penggerak: RPA (n8n). AI Engineer menyediakan bentuk datanya di sini.
 
 ## Prinsip

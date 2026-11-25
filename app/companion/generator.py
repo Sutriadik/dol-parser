@@ -1,5 +1,5 @@
 """
-Open ADE: Penyusun data draf BAST pelanggan dari kontrak yang SUDAH DIKONFIRMASI PM.
+Open ADE: Penyusun data draf BAST dari kontrak/PKS yang SUDAH DIKONFIRMASI PM.
 
 Fungsi murni: tidak membaca berkas, tidak memanggil NocoDB. Pemanggil (nanti: n8n atau
 layanan render milik RPA) membaca baris dari database lalu menyerahkannya ke sini.
@@ -13,7 +13,9 @@ Aturan (briefing hlm. 9, 10, 20):
   tidak disusun sampai semuanya lengkap. BAST pelanggan menahan tagihan -- guard-nya
   preventif penuh.
 - **Peran dari tabel Pihak Kontrak**, bukan dari sebutan "Pihak Pertama/Kedua":
-  pelaksana (BUT) menyerahkan, pemberi kerja menerima.
+  `pelaksana` menjadi penyerah dan `pemberi_kerja` menjadi penerima, berlaku otomatis untuk
+  kontrak `dari_pelanggan` (BUT menyerahkan ke klien) maupun `ke_vendor` (vendor/mitra
+  menyerahkan ke BUT).
 - **Serah terima parsial** didukung lewat `volume_diserahkan`; tanpa itu volume = kontrak.
 
 Bentuk keluaran sengaja bukan baris tabel: tabel BAST masih usulan di dol_schema.

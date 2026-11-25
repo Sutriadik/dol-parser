@@ -150,6 +150,8 @@ def test_payload_kontrak_hanya_tabel_berlaku_dan_lolos_validasi():
 
 def test_header_kontrak_terpetakan():
     c = map_contract(_sample_contract_extraction())["contract"][0]
+    assert c["direction"] == "dari_pelanggan"
+    assert c["contract_type"] == "spk"
     assert c["contract_number"] == "123/00/XYZ-01/BUT/2026"
     assert c["contract_value"] == 150000000.0
     assert c["contract_date"] == "2026-01-15"
@@ -182,7 +184,211 @@ def test_peran_tidak_pasti_diberitahukan_ke_pm():
     raw["data"]["Pihak Kedua"]["Nama Perusahaan"] = "CV Mitra Lain"
     payload = map_contract(raw)
     assert "Peran pihak kontrak belum pasti" in payload["document"][0]["validation_notes"]
+    assert payload["contract"][0]["direction"] is None
     assert validate_payload(payload) == []
+
+
+def test_pks_but_ke_mitra_individu_berarah_ke_vendor():
+    raw = _sample_contract_extraction()
+    raw["markdown"] = "# PERJANJIAN KERJA SAMA\nNomor: 210/00/HK-08/BUT/2026\n"
+    raw["data"].update(
+        {
+            "Nomor Kontrak Kerja": "210/00/HK-08/BUT/2026",
+            "Nama Rekening Bank": "Rina Kartika Sari",
+            "Mekanisme Skema Pembayaran": (
+                "Transfer bank ke rekening PIHAK KEDUA atas nama Rina Kartika Sari."
+            ),
+            "Pihak Pertama": {
+                "Nama Perusahaan": "PT Bhakti Unggul Teknovasi",
+                "Nama Representative": "M. Dany Kurniawan",
+                "Jabatan": "Direktur",
+                "Alamat": "Bandung Technoplex",
+            },
+            "Pihak Kedua": {
+                "Nama Perusahaan": "Rina Kartika Sari",
+                "Nama Representative": "Rina Kartika Sari",
+                "Jabatan": "Engineer On-Site",
+                "Alamat": "Jl. Melati No. 5 Bandung",
+            },
+        }
+    )
+    payload = map_contract(raw)
+    c = payload["contract"][0]
+    assert c["direction"] == "ke_vendor"
+    assert c["contract_type"] == "pks"
+    assert _peran(payload) == {
+        "PIHAK PERTAMA": ("pemberi_kerja", "PT Bhakti Unggul Teknovasi"),
+        "PIHAK KEDUA": ("pelaksana", "Rina Kartika Sari"),
+    }
+    assert payload["document"][0]["validation_notes"] is None
+    assert validate_payload(payload) == []
+
+
+def test_spk_but_ke_vendor_pt_walau_posisi_pihak_tertukar_oleh_llm():
+    raw = _sample_contract_extraction()
+    raw["markdown"] = (
+        "Nomor : 315/00/BIS-06/BUT/2026\n"
+        "Kepada Yth ;\n"
+        "Sdr. Pimpinan PT Nusantara Jaringan Mandiri\n"
+        "Perihal : Surat Perintah Mulai Kerja Pengadaan Lisensi Firewall Kampus Contoh\n\n"
+        "Dengan hormat,\n"
+        "Menunjuk hasil negosiasi, saudara kami tunjuk untuk melaksanakan pekerjaan.\n"
+        "PT Nusantara Jaringan Mandiri telah ditetapkan sebagai pelaksana.\n"
+        "Hormat kami, a.n. PT Bhakti Unggul Teknovasi\n"
+    )
+    raw["data"].update(
+        {
+            "Nomor Kontrak Kerja": "315/00/BIS-06/BUT/2026",
+            "Nama Rekening Bank": "Nusantara Jaringan Mandiri",
+            "Mekanisme Skema Pembayaran": (
+                "Pembayaran dilaksanakan oleh PT Bhakti Unggul Teknovasi kepada "
+                "PT Nusantara Jaringan Mandiri atas nama Nusantara Jaringan Mandiri."
+            ),
+            "Pihak Pertama": {
+                "Nama Perusahaan": "PT Nusantara Jaringan Mandiri",
+                "Nama Representative": "Andi Wijaya",
+                "Jabatan": "Direktur",
+                "Alamat": "Jl. Merdeka No. 12 Bandung",
+            },
+            "Pihak Kedua": {
+                "Nama Perusahaan": "PT Bhakti Unggul Teknovasi",
+                "Nama Representative": "M. Dany Kurniawan",
+                "Jabatan": "Direktur",
+                "Alamat": "Bandung Technoplex",
+            },
+        }
+    )
+    payload = map_contract(raw)
+    c = payload["contract"][0]
+    assert c["direction"] == "ke_vendor"
+    assert c["contract_type"] == "spk"
+    assert _peran(payload) == {
+        "PIHAK PERTAMA": ("pelaksana", "PT Nusantara Jaringan Mandiri"),
+        "PIHAK KEDUA": ("pemberi_kerja", "PT Bhakti Unggul Teknovasi"),
+    }
+    assert payload["document"][0]["validation_notes"] is None
+    assert validate_payload(payload) == []
+
+
+def test_spk_but_ke_narasumber_individu_tanpa_rekening_berarah_ke_vendor():
+    raw = _sample_contract_extraction()
+    raw["markdown"] = "SURAT PERINTAH KERJA\nPelatihan Jaringan Dasar\n"
+    raw["data"].update(
+        {
+            "Nomor Kontrak Kerja": "412/00/BIS-06/BUT/2026",
+            "Nama Rekening Bank": None,
+            "Mekanisme Skema Pembayaran": "Pembayaran setelah laporan akhir diterima.",
+            "Pihak Pertama": {
+                "Nama Perusahaan": "PT Bhakti Unggul Teknovasi",
+                "Nama Representative": "M. Dany Kurniawan",
+                "Jabatan": "Direktur",
+                "Alamat": "Bandung Technoplex",
+            },
+            "Pihak Kedua": {
+                "Nama Perusahaan": "Sdr. Budi Pratama",
+                "Nama Representative": "Budi Pratama",
+                "Jabatan": "Instruktur",
+                "Alamat": "Jl. Anggrek No. 8 Bandung",
+            },
+        }
+    )
+    payload = map_contract(raw)
+    c = payload["contract"][0]
+    assert c["direction"] == "ke_vendor"
+    assert c["contract_type"] == "spk"
+    assert _peran(payload) == {
+        "PIHAK PERTAMA": ("pemberi_kerja", "PT Bhakti Unggul Teknovasi"),
+        "PIHAK KEDUA": ("pelaksana", "Sdr. Budi Pratama"),
+    }
+    assert payload["document"][0]["validation_notes"] is None
+    assert validate_payload(payload) == []
+
+
+def test_sinyal_arah_kontrak_bertentangan_diberi_peringatan():
+    raw = _sample_contract_extraction()
+    raw["markdown"] = (
+        "Kepada Yth ; Sdr. Pimpinan PT Mitra Solusi Timur\n"
+        "Perihal : Surat Perintah Kerja\n"
+        "Dengan hormat, saudara kami tunjuk sebagai pelaksana.\n"
+        "Hormat kami, PT Bhakti Unggul Teknovasi\n"
+    )
+    raw["data"].update(
+        {
+            "Nama Rekening Bank": "PT Bhakti Unggul Teknovasi",
+            "Pihak Pertama": {
+                "Nama Perusahaan": "PT Bhakti Unggul Teknovasi",
+                "Nama Representative": "M. Dany Kurniawan",
+                "Jabatan": "Direktur",
+                "Alamat": "Bandung Technoplex",
+            },
+            "Pihak Kedua": {
+                "Nama Perusahaan": "PT Mitra Solusi Timur",
+                "Nama Representative": "Dewi Lestari",
+                "Jabatan": "Direktur",
+                "Alamat": "Jl. Mawar No. 9 Surabaya",
+            },
+        }
+    )
+    payload = map_contract(raw)
+    catatan = payload["document"][0]["validation_notes"] or ""
+    assert "[warning]" in catatan and "bertentangan" in catatan
+    assert validate_payload(payload) == []
+
+
+def test_susun_draf_bast_pada_kontrak_ke_vendor_vendor_menjadi_penyerah():
+    from app.companion.generator import hitung_nilai_terverifikasi, susun_draf_bast
+    from app.evidence.locator import iter_leaf_fields
+
+    raw = _sample_contract_extraction()
+    raw["markdown"] = "# PERJANJIAN KERJA SAMA\nNomor: 210/00/HK-08/BUT/2026\n"
+    raw["data"].update(
+        {
+            "Nomor Kontrak Kerja": "210/00/HK-08/BUT/2026",
+            "Nama Rekening Bank": "Rina Kartika Sari",
+            "Pihak Pertama": {
+                "Nama Perusahaan": "PT Bhakti Unggul Teknovasi",
+                "Nama Representative": "M. Dany Kurniawan",
+                "Jabatan": "Direktur",
+                "Alamat": "Bandung Technoplex",
+            },
+            "Pihak Kedua": {
+                "Nama Perusahaan": "Rina Kartika Sari",
+                "Nama Representative": "Rina Kartika Sari",
+                "Jabatan": "Engineer On-Site",
+                "Alamat": "Jl. Melati No. 5 Bandung",
+            },
+        }
+    )
+    raw["evidence"] = [
+        {"field": f, "value": v, "status": "AUTO_VERIFIED"}
+        for f, v in iter_leaf_fields(raw["data"])
+    ]
+    payload = map_contract(raw)
+    reviews = [
+        {
+            "field_path": ef["field_path"],
+            "decision": "benar",
+            "reviewed_ai_value_text": ef["ai_value_text"],
+        }
+        for ef in payload["extracted_field"]
+    ]
+    terverifikasi = hitung_nilai_terverifikasi(
+        payload["extracted_field"],
+        reviews,
+        contract_item=[dict(r, id=i) for i, r in enumerate(payload["contract_item"], 1)],
+    )
+    draf, masalah = susun_draf_bast(
+        payload["contract"][0],
+        payload["contract_party"],
+        payload["contract_item"],
+        payload["contract_requirement"],
+        terverifikasi,
+        kota="Bandung",
+        tanggal_serah_terima="2026-02-15",
+    )
+    assert masalah == []
+    assert draf["penyerah"]["nama_instansi"] == "Rina Kartika Sari"
+    assert draf["penerima"]["nama_instansi"] == "PT Bhakti Unggul Teknovasi"
 
 
 def test_tidak_ada_nilai_karangan():

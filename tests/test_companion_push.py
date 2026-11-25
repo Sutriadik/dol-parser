@@ -590,3 +590,94 @@ def test_buat_relasi_ke_tabel_sendiri_tidak_bertabrakan_judul():
         and c["title"] == "SPH Vendor Pengganti"
         for c in kol_sph
     )
+
+
+def test_tampilan_banding_harga_dan_arah_kontrak():
+    from scripts import nocodb_setup as ns
+
+    catatan = _siapkan()
+
+    # Kolom bantu price matching di Rincian SPH
+    assert catatan["kolom_baru"]["sph_item.v.Vendor"]["uidt"] == "Lookup"
+    assert catatan["kolom_baru"]["sph_item.v.Arah SPH"]["uidt"] == "Lookup"
+    assert catatan["kolom_baru"]["sph_item.v.Revisi SPH"]["uidt"] == "Lookup"
+    hps = catatan["kolom_baru"]["sph_item.v.HPS Satuan"]
+    assert hps["uidt"] == "Rollup" and hps["rollup_function"] == "max"
+    assert "formula_raw" in catatan["kolom_baru"]["sph_item.v.Selisih HPS"]
+    assert "formula_raw" in catatan["kolom_baru"]["sph_item.v.Status HPS"]
+
+    # Tampilan Banding Harga Vendor
+    vid_banding = _tampilan(catatan, "Banding Harga Vendor")["id"]
+    assert "sph_item.link.procurement_item" in catatan["kelompok"][vid_banding]
+    assert catatan["sorts"][vid_banding] == [
+        {"fk_column_id": "sph_item.unit_price", "direction": "asc"}
+    ]
+    assert vid_banding in catatan["kunci"]
+    kol_banding = catatan["kolom_view"][vid_banding]
+    for col in (
+        "sph_item.v.Vendor",
+        "sph_item.v.HPS Satuan",
+        "sph_item.v.Selisih HPS",
+        "sph_item.v.Status HPS",
+    ):
+        assert kol_banding[col]["show"] is True
+
+    # Tampilan Penawaran Vendor Masuk
+    vid_penawaran = _tampilan(catatan, "Penawaran Vendor Masuk")["id"]
+    assert catatan["filters"][vid_penawaran] == [
+        {"fk_column_id": "sph.direction", "comparison_op": "eq", "value": "masuk_dari_vendor"}
+    ]
+    assert vid_penawaran in catatan["kunci"]
+
+    # Tampilan Daftar Kontrak (Pelanggan & Mitra)
+    vid_kontrak = _tampilan(catatan, "Daftar Kontrak (Pelanggan & Mitra)")["id"]
+    assert "contract.direction" in catatan["kelompok"][vid_kontrak]
+    assert vid_kontrak in catatan["kunci"]
+    assert catatan["kolom_view"][vid_kontrak]["contract.direction"]["show"] is True
+    assert catatan["kolom_view"][vid_kontrak]["contract.contract_type"]["show"] is True
+
+    assert "contract.direction" in ns.WARNA_PILIHAN
+    assert "sph.direction" in ns.WARNA_PILIHAN
+
+
+def test_tambah_kolom_kurang_pada_base_lama():
+    from dol_schema import to_nocodb_fields
+    from scripts import nocodb_setup as ns
+
+    spec_kontrak = to_nocodb_fields()["tables"]["contract"]
+    kolom_lama = [
+        {
+            "id": f"c.{f['column_name']}",
+            "column_name": f["column_name"],
+            "title": f["title"],
+            "uidt": f["uidt"],
+        }
+        for f in spec_kontrak["columns"]
+        if f["column_name"] not in ("document_id", "direction")
+    ]
+    ditambah_api = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"columns": kolom_lama})
+        if request.method == "POST":
+            body = json.loads(request.content)
+            ditambah_api.append(body)
+            kolom_lama.append(
+                {
+                    "id": f"c.{body['column_name']}",
+                    "column_name": body["column_name"],
+                    "title": body["title"],
+                    "uidt": body["uidt"],
+                }
+            )
+            return httpx.Response(200, json={})
+        return httpx.Response(405)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert ns._tambah_kolom_kurang(client, "http://uji", "contract", "tbl_c", spec_kontrak) == 1
+        assert ns._tambah_kolom_kurang(client, "http://uji", "contract", "tbl_c", spec_kontrak) == 0
+
+    assert len(ditambah_api) == 1
+    assert ditambah_api[0]["column_name"] == "direction"
+    assert ditambah_api[0]["title"] == "Arah"

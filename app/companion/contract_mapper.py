@@ -3,15 +3,18 @@ Open ADE: Pemeta hasil ekstraksi Kontrak / SPK / PKS -> baris tabel companion (d
 
 Masukan: isi `*.extract.json` (atau hasil `OpenADEEngine.process_full` jenis kontrak).
 Keluaran: {nama_tabel: [baris, ...]} untuk tabel kontrak yang BERLAKU: document, contract,
-contract_party, contract_item, contract_requirement, extracted_field, extraction_run.
+contract_party, contract_item, contract_requirement, contract_payment_term,
+extracted_field, extraction_run.
 
 Aturan yang dijaga di sini:
 - **Tidak ada nilai karangan.** Nilai yang tidak terbaca dikirim kosong, bukan diisi pengganti
   ("(tidak terbaca)", nama berkas sebagai judul pekerjaan, kota bawaan). Kekosongan itu
   terlihat PM sebagai field `kosong` di Hasil Ekstraksi.
-- **Peran pihak dari identitas, bukan dari sebutan.** "Pihak Pertama/Kedua" bisa menunjuk
-  BUT atau pelanggan tergantung format dokumen. Pihak yang namanya cocok dengan BUT adalah
-  `pelaksana`; pihak lainnya `pemberi_kerja`. Sebutan aslinya tetap disimpan.
+- **Arah & peran dua arah yang cerdas, bukan asumsi tunggal.** Dokumen bisa berupa kontrak
+  pelanggan -> BUT (`dari_pelanggan`: BUT `pelaksana`) maupun PKS/SPK BUT -> vendor/mitra
+  (`ke_vendor`: BUT `pemberi_kerja`), dan sebutan "Pihak Pertama/Kedua" bisa tertukar pada
+  kedua arah. Penentuan peran memakai bukti rekening penerima, kalimat pembayaran, surat/
+  penunjukan, serta profil pihak; bila meragukan atau bertentangan, dicatat `[warning]`.
 - **Draf BAST tidak dibuat di sini.** Tabel BAST masih usulan; penyusunan BAST nanti membaca
   nilai yang sudah dikonfirmasi PM dari database (lihat app/companion/generator.py).
 """
@@ -40,27 +43,297 @@ from dol_schema import SCHEMA_VERSION
 
 _SEBUTAN = {"Pihak Pertama": "PIHAK PERTAMA", "Pihak Kedua": "PIHAK KEDUA"}
 
+_KATA_UMUM_PIHAK = {
+    "pt",
+    "cv",
+    "ud",
+    "pd",
+    "tbk",
+    "persero",
+    "sdr",
+    "sdri",
+    "bpk",
+    "bapak",
+    "ibu",
+    "drs",
+    "dra",
+    "ir",
+    "hj",
+    "h",
+    "pimpinan",
+    "direktur",
+    "yth",
+}
+_BADAN_USAHA_ATAU_INSTANSI = re.compile(
+    r"\b(?:pt|cv|ud|pd|firma|koperasi|yayasan|universitas|institut|politeknik|poltekkes|"
+    r"iain|uin|sekolah|dinas|kementerian|badan|lembaga|pemerintah|pemkab|pemkot|pemprov|"
+    r"kabupaten|kota|rsud|rumah\s+sakit|bank|persero|tbk|telkom|ltd|inc|corp|gmbh)\b",
+    re.IGNORECASE,
+)
+_SAPAAN_INDIVIDU = re.compile(r"^\s*(?:sdr\.?|sdri\.?|bpk\.?|bapak|ibu)\b", re.IGNORECASE)
+_INSTITUSI_PELANGGAN = re.compile(
+    r"\b(?:telkom|telekomunikasi\s+indonesia|universitas|institut|politeknik|poltekkes|"
+    r"iain|uin|yayasan|dinas|kementerian|badan|pemerintah|pemkab|pemkot|pemprov|"
+    r"kabupaten|rsud|persero)\b",
+    re.IGNORECASE,
+)
 
-def _roles(p1: dict[str, Any], p2: dict[str, Any]) -> dict[str, Any]:
-    """-> {"Pihak Pertama": peran, "Pihak Kedua": peran, "catatan": teks|None}."""
+_ATAS_NAMA_REK = re.compile(
+    r"(?<![A-Za-z0-9])(?:atas\s+nama|a\.\s*n\.?|a/n|an\.)\s+"
+    r"([A-Za-z0-9][A-Za-z0-9 .,'&-]{2,65})",
+    re.IGNORECASE,
+)
+_KE_PIHAK_REK = re.compile(
+    r"(?:ke\s+rekening|kepada|(?:oleh|dari)\s+pihak\s+(?:pertama|kedua)\s+kepada)\s+"
+    r"pihak\s+(pertama|kedua)\b",
+    re.IGNORECASE,
+)
+_BUT_KE_LAWAN = re.compile(
+    r"\boleh\s+(?:pt\.?\s*)?bhakti\s+unggul\s+teknovasi\b[^.\n]{0,40}\bkepada\b",
+    re.IGNORECASE,
+)
+_LAWAN_KE_BUT = re.compile(
+    r"\bkepada\s+(?:pt\.?\s*)?bhakti\s+unggul\s+teknovasi\b",
+    re.IGNORECASE,
+)
+_KEPADA_YTH = re.compile(r"kepada\s+yth\b[. :;,-]*([\s\S]{3,220})", re.IGNORECASE)
+_BATAS_TUJUAN = re.compile(
+    r"\b(?:perihal|hal|lampiran)\s*:|\bdengan\s+hormat\b|\bmenunjuk\b|\bberdasarkan\b",
+    re.IGNORECASE,
+)
+_PENUNJUKAN_PELAKSANA = re.compile(
+    r"(?:menunjuk|penunjukan)\s+([^\n.;]{3,80}?)\s+sebagai\s+pelaksana\b|"
+    r"([^\n.;]{3,80}?)\s+telah\s+ditetapkan\s+sebagai\s+pelaksana\b",
+    re.IGNORECASE,
+)
+_KEBUTUHAN_P1 = re.compile(
+    r"\bpihak\s+pertama\b[^.\n]{0,120}\b"
+    r"(?:membutuhkan\s+jasa|memberikan\s+pekerjaan|menyerahkan\s+pekerjaan)\b",
+    re.IGNORECASE,
+)
+
+_POLA_JENIS_KONTRAK = (
+    ("nota_pesanan", re.compile(r"\bnota\s+pesanan\b|\bnopes\b", re.I)),
+    ("surat_pesanan", re.compile(r"\bsurat\s+pesanan\b", re.I)),
+    (
+        "spk",
+        re.compile(r"\bsurat\s+perintah\s+(?:mulai\s+)?kerja\b|\bspmk\b|\bspk\b", re.I),
+    ),
+    ("pks", re.compile(r"\bperjanjian\s+kerja\s*sama\b|\bpks\b", re.I)),
+    (
+        "kontrak_kerja_sama",
+        re.compile(r"\bkontrak\s+(?:kerja\s*sama|layanan|pengadaan|pekerjaan)\b", re.I),
+    ),
+)
+
+
+def jenis_kontrak(nomor_kontrak: str | None, markdown: str = "") -> str | None:
+    """
+    Simpulkan `contract.contract_type` hanya dari tajuk pembuka markdown atau kode nomor
+    kontrak yang eksplisit. Tidak menebak bila tidak ada penanda yang jelas.
+    """
+    kandidat = [markdown[:1500]] if markdown else []
+    if markdown:
+        heading = [
+            baris.lstrip("# ").strip()
+            for baris in markdown.splitlines()
+            if baris.strip().startswith("#")
+            and not re.match(r"^#+\s*(?:pasal\s+\d+|quotation\b|term)", baris.strip(), re.I)
+        ]
+        if heading:
+            kandidat.append(" | ".join(heading[:8]))
+    if nomor_kontrak:
+        kandidat.append(nomor_kontrak)
+    for sumber in kandidat:
+        for kode, pola in _POLA_JENIS_KONTRAK:
+            if pola.search(sumber):
+                return kode
+    return None
+
+
+def _token_pihak(nama: str | None) -> set[str]:
+    if not nama:
+        return set()
+    return {
+        k
+        for k in re.split(r"[^a-z0-9]+", nama.lower())
+        if len(k) >= 3 and k not in _KATA_UMUM_PIHAK
+    }
+
+
+def _nama_pihak_cocok(teks: str | None, nama_pihak: str | None) -> bool:
+    k_teks = _token_pihak(teks)
+    k_pihak = _token_pihak(nama_pihak)
+    if not k_teks or not k_pihak:
+        return False
+    irisan = k_teks & k_pihak
+    ambang = 1 if len(k_pihak) == 1 else min(2, len(k_pihak))
+    return len(irisan) >= ambang
+
+
+def _adalah_perorangan(nama: str | None) -> bool:
+    if not nama:
+        return False
+    teks = re.sub(r"\s+", " ", nama).strip()
+    if not teks or teks.lower() == "null" or _BADAN_USAHA_ATAU_INSTANSI.search(teks):
+        return False
+    if _SAPAAN_INDIVIDU.match(teks):
+        return True
+    kata = re.findall(r"[A-Za-z]+", teks)
+    if len(kata) < 2:
+        return False
+    return not any(k.lower() in {"dpmptsp", "kominfo", "diskominfo"} for k in kata)
+
+
+def _sinyal_rekening(rek: str | None, nama_lawan: str | None) -> list[tuple[str, str, str]]:
+    if not rek or rek.lower() == "null":
+        return []
+    if is_our_org(rek):
+        return [("rekening", "dari_pelanggan", "rekening penerima milik BUT")]
+    if _nama_pihak_cocok(rek, nama_lawan):
+        return [("rekening", "ke_vendor", "rekening penerima milik vendor/mitra")]
+    return []
+
+
+def _sinyal_pembayaran(
+    teks_pembayaran: str, but_di_p1: bool, nama_lawan: str | None
+) -> list[tuple[str, str, str]]:
+    if not teks_pembayaran:
+        return []
+    sinyal: list[tuple[str, str, str]] = []
+    label_but = "pertama" if but_di_p1 else "kedua"
+    for m in _ATAS_NAMA_REK.finditer(teks_pembayaran):
+        pemilik = m.group(1)
+        if is_our_org(pemilik):
+            sinyal.append(("pembayaran", "dari_pelanggan", "pembayaran a.n. BUT"))
+        elif _nama_pihak_cocok(pemilik, nama_lawan):
+            sinyal.append(("pembayaran", "ke_vendor", "pembayaran a.n. vendor/mitra"))
+    for m in _KE_PIHAK_REK.finditer(teks_pembayaran):
+        tujuan = m.group(1).lower()
+        if tujuan == label_but:
+            sinyal.append(("pembayaran", "dari_pelanggan", "pembayaran ke pihak BUT"))
+        elif nama_lawan:
+            sinyal.append(("pembayaran", "ke_vendor", "pembayaran ke pihak lawan"))
+    if _BUT_KE_LAWAN.search(teks_pembayaran):
+        sinyal.append(("pembayaran", "ke_vendor", "pembayaran oleh BUT kepada lawan"))
+    elif _LAWAN_KE_BUT.search(teks_pembayaran):
+        sinyal.append(("pembayaran", "dari_pelanggan", "pembayaran kepada BUT"))
+    return sinyal
+
+
+def _sinyal_markdown(
+    markdown: str, but_di_p1: bool, nama_lawan: str | None
+) -> list[tuple[str, str, str]]:
+    if not markdown:
+        return []
+    sinyal: list[tuple[str, str, str]] = []
+    pembuka = markdown[:2000]
+    m_yth = _KEPADA_YTH.search(pembuka)
+    if m_yth:
+        potongan = _BATAS_TUJUAN.split(m_yth.group(1), maxsplit=1)[0]
+        baris_tujuan = " ".join(b.strip() for b in potongan.splitlines() if b.strip())[:160]
+        if is_our_org(baris_tujuan):
+            sinyal.append(("surat", "dari_pelanggan", "surat ditujukan kepada BUT"))
+        elif _nama_pihak_cocok(baris_tujuan, nama_lawan):
+            sinyal.append(("surat", "ke_vendor", "surat ditujukan BUT kepada vendor/mitra"))
+
+    for m in _PENUNJUKAN_PELAKSANA.finditer(pembuka):
+        pihak = m.group(1) or m.group(2)
+        if is_our_org(pihak):
+            sinyal.append(("penunjukan", "dari_pelanggan", "BUT ditunjuk sebagai pelaksana"))
+        elif _nama_pihak_cocok(pihak, nama_lawan):
+            sinyal.append(("penunjukan", "ke_vendor", "vendor/mitra ditunjuk sebagai pelaksana"))
+
+    ttd_but = re.search(
+        r"hormat\s+kami[\s\S]{0,120}(?:bhakti\s+unggul\s+teknovasi|\bbut\b)",
+        markdown,
+        re.I,
+    )
+    if re.search(r"saudara\s+kami\s+tunjuk", pembuka, re.I) and ttd_but:
+        sinyal.append(("surat", "ke_vendor", "surat penunjukan resmi ditandatangani BUT"))
+
+    if _KEBUTUHAN_P1.search(markdown[:4000]):
+        sinyal.append(
+            (
+                "klausul",
+                "ke_vendor" if but_di_p1 else "dari_pelanggan",
+                "klausul kebutuhan jasa menunjuk Pihak Pertama",
+            )
+        )
+    return sinyal
+
+
+def arah_dan_peran_kontrak(data: dict[str, Any], markdown: str = "") -> dict[str, Any]:
+    """
+    Simpulkan arah kontrak (`dari_pelanggan` / `ke_vendor`) dan peran pihak (`pemberi_kerja`
+    vs `pelaksana`) dari bukti rekening, pembayaran, surat/penunjukan, lalu profil pihak.
+    """
+    p1 = data.get("Pihak Pertama") or {}
+    p2 = data.get("Pihak Kedua") or {}
     org1, org2 = txt(p1.get("Nama Perusahaan")), txt(p2.get("Nama Perusahaan"))
     kita1, kita2 = is_our_org(org1), is_our_org(org2)
-    if kita1 and not kita2:
-        return {"Pihak Pertama": "pelaksana", "Pihak Kedua": "pemberi_kerja", "catatan": None}
-    if kita2 and not kita1:
-        return {"Pihak Pertama": "pemberi_kerja", "Pihak Kedua": "pelaksana", "catatan": None}
-    # Skema ekstraksi mendefinisikan Pihak Pertama = pemberi kerja (app/schemas/contract.py).
-    # Dipakai hanya sebagai cadangan, dan PM diberi tahu bahwa perannya belum pasti.
-    alasan = (
-        "BUT tidak ditemukan di kedua pihak"
-        if not (kita1 or kita2)
-        else "kedua pihak tampak seperti BUT"
+
+    if not (kita1 ^ kita2):
+        # Skema ekstraksi mendefinisikan Pihak Pertama = pemberi kerja (app/schemas/contract.py).
+        # Dipakai hanya sebagai cadangan, dan PM diberi tahu bahwa perannya belum pasti.
+        alasan = (
+            "BUT tidak ditemukan di kedua pihak"
+            if not (kita1 or kita2)
+            else "kedua pihak tampak seperti BUT"
+        )
+        return {
+            "Pihak Pertama": "pemberi_kerja",
+            "Pihak Kedua": "pelaksana",
+            "direction": None,
+            "catatan": f"[warning] Peran pihak kontrak belum pasti ({alasan}); sementara "
+            "Pihak Pertama dianggap pemberi kerja. Mohon dicek.",
+        }
+
+    nama_lawan = org2 if kita1 else org1
+    ketentuan = data.get("Ketentuan Pembayaran") or []
+    teks_pembayaran = "\n".join(
+        [
+            txt(data.get("Mekanisme Skema Pembayaran")) or "",
+            *(txt(k) or "" for k in (ketentuan if isinstance(ketentuan, list) else [ketentuan])),
+        ]
+    ).strip()
+
+    sinyal = (
+        _sinyal_rekening(txt(data.get("Nama Rekening Bank")), nama_lawan)
+        + _sinyal_pembayaran(teks_pembayaran, kita1, nama_lawan)
+        + _sinyal_markdown(markdown, kita1, nama_lawan)
     )
+    arah_unik = list(dict.fromkeys(arah for _, arah, _ in sinyal))
+    catatan = None
+
+    if len(arah_unik) == 1:
+        arah = arah_unik[0]
+    elif len(arah_unik) > 1:
+        rekening_sinyal = [s for s in sinyal if s[0] == "rekening"]
+        arah = rekening_sinyal[0][1] if rekening_sinyal else arah_unik[0]
+        rincian = "; ".join(dict.fromkeys(alasan for _, _, alasan in sinyal))
+        catatan = (
+            f"[warning] Sinyal arah kontrak bertentangan ({rincian}); "
+            f"sementara dicatat {arah}. Mohon dicek PM."
+        )
+    elif _adalah_perorangan(nama_lawan):
+        arah = "ke_vendor"
+    elif _INSTITUSI_PELANGGAN.search(nama_lawan or "") or kita2:
+        arah = "dari_pelanggan"
+    else:
+        arah = "ke_vendor"
+        catatan = (
+            "[warning] Arah kontrak ke_vendor disimpulkan dari posisi Pihak Pertama tanpa bukti "
+            "rekening/penunjukan; mohon dicek PM."
+        )
+
+    peran_but = "pelaksana" if arah == "dari_pelanggan" else "pemberi_kerja"
+    peran_lawan = "pemberi_kerja" if peran_but == "pelaksana" else "pelaksana"
     return {
-        "Pihak Pertama": "pemberi_kerja",
-        "Pihak Kedua": "pelaksana",
-        "catatan": f"[warning] Peran pihak kontrak belum pasti ({alasan}); sementara "
-        f"Pihak Pertama dianggap pemberi kerja. Mohon dicek.",
+        "Pihak Pertama": peran_but if kita1 else peran_lawan,
+        "Pihak Kedua": peran_lawan if kita1 else peran_but,
+        "direction": arah,
+        "catatan": catatan,
     }
 
 
@@ -183,9 +456,20 @@ def map_contract(
         lampiran_mentah = [lampiran_mentah]
     lampiran = [txt(x) for x in lampiran_mentah if txt(x)]
 
+    markdown = result.get("markdown") or ""
+    p1, p2 = data.get("Pihak Pertama") or {}, data.get("Pihak Kedua") or {}
+    peran = arah_dan_peran_kontrak(data, markdown)
+    if peran["catatan"]:
+        document["validation_notes"] = "\n".join(
+            x for x in (document["validation_notes"], peran["catatan"]) if x
+        )
+
+    nomor_kontrak = txt(data.get("Nomor Kontrak Kerja"))
     contract = {
         "_document_ref": doc_key,
-        "contract_number": txt(data.get("Nomor Kontrak Kerja")),
+        "direction": peran["direction"],
+        "contract_type": jenis_kontrak(nomor_kontrak, markdown),
+        "contract_number": nomor_kontrak,
         "contract_number_internal": txt(data.get("Nomor Kontrak Internal")),
         "work_title": txt(data.get("Nama Pekerjaan")),
         "location_text": txt(data.get("Lokasi")),
@@ -209,12 +493,6 @@ def map_contract(
         "bank_account_name": txt(data.get("Nama Rekening Bank")),
     }
 
-    p1, p2 = data.get("Pihak Pertama") or {}, data.get("Pihak Kedua") or {}
-    peran = _roles(p1, p2)
-    if peran["catatan"]:
-        document["validation_notes"] = "\n".join(
-            x for x in (document["validation_notes"], peran["catatan"]) if x
-        )
     parties = []
     for sebutan, party in (("Pihak Pertama", p1), ("Pihak Kedua", p2)):
         org = txt(party.get("Nama Perusahaan"))
@@ -263,7 +541,6 @@ def map_contract(
     # line_no = indeks mentah + 1, sama dengan "Syarat Lampiran Wajib BAST[i]" di Hasil
     # Ekstraksi -- generator mencari keputusan PM lewat indeks itu.
     requirements = []
-    markdown = result.get("markdown") or ""
     for i, mentah in enumerate(lampiran_mentah):
         teks = txt(mentah)
         if not teks:

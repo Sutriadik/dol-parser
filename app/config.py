@@ -134,8 +134,9 @@ class AppConfig(BaseModel):
                     mapping[name] = table_id
         return mapping
 
-    # Perusahaan kita. Dipakai untuk menentukan peran pihak kontrak (BUT = pelaksana) dan arah
-    # BAST. Label "Pihak Pertama/Kedua" tidak bisa dipakai: posisinya terbalik antar-format.
+    # Perusahaan kita. Dipakai untuk mengenali pihak BUT saat menentukan arah kontrak
+    # (dari_pelanggan vs ke_vendor), peran pihak (pemberi_kerja vs pelaksana), serta arah
+    # SPH dan BAST. Label "Pihak Pertama/Kedua" tidak selalu konsisten antar-format.
     OWN_COMPANY_PATTERNS: tuple = (r"bhakti\s*unggul\s*teknovasi", r"\bBUT\b")
 
     # Versioning (Plan §27): naikkan saat parser/schema berubah.
@@ -146,7 +147,7 @@ class AppConfig(BaseModel):
     # Versi skema DATABASE (repo dol-schema) yang dipahami kode ini. dol-schema dipasang dari
     # folder sejajar, jadi yang terpasang adalah apa pun yang sedang ada di folder itu --
     # app/companion menolak jalan bila versinya berbeda. Naikkan bersama perubahan pemeta.
-    DOL_SCHEMA_VERSION: str = "companion-2026.11.1"
+    DOL_SCHEMA_VERSION: str = "companion-2026.11.2"
 
 
 config = AppConfig()

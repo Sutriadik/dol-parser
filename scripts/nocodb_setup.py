@@ -313,6 +313,25 @@ def _buat_relasi(
         print(f"   🔗 {spec[anak]['title']:22} → {spec[induk]['title']} ({f['title']})")
 
 
+def _tambah_kolom_kurang(client: httpx.Client, base_url: str, nama: str, tid: str, t: dict) -> int:
+    """Tambah kolom skema non-FK yang belum ada pada tabel NocoDB yang sudah terbuat."""
+    fk = _relasi(nama)
+    ada_kolom = {c["title"] for c in _kolom(client, base_url, tid).values()}
+    ditambah = 0
+    for f in t["columns"]:
+        if f["column_name"] in fk or f["title"] in ada_kolom:
+            continue
+        r = client.post(
+            f"{base_url}/api/v2/meta/tables/{tid}/columns",
+            headers=_headers(),
+            json=_column_spec(f),
+        )
+        r.raise_for_status()
+        ditambah += 1
+        print(f"   ➕ {t['title']:22} +{f['title']}")
+    return ditambah
+
+
 def cmd_create_base(title: str) -> int:
     """Buat base berisi tabel dol-schema yang berlaku. Aman diulang."""
     if not _require_token():
@@ -343,7 +362,8 @@ def cmd_create_base(title: str) -> int:
             for name, t in spec.items():
                 if t["title"] in ada:
                     ids[name] = ada[t["title"]]
-                    print(f"   ⏭️  {t['title']:22} sudah ada")
+                    if not _tambah_kolom_kurang(client, base_url, name, ids[name], t):
+                        print(f"   ⏭️  {t['title']:22} sudah ada")
                     continue
                 # Kolom FK tidak dibuat di sini: kolom itu lahir dari relasi Link di bawah.
                 fk = _relasi(name)
@@ -547,6 +567,30 @@ for _tabel, _induk, _jalur in (
         },
     ]
 
+# Kolom bantu banding harga vendor (price matching) di Rincian SPH.
+KOLOM_TAMPILAN += [
+    {"tabel": "sph_item", "judul": "Vendor", "lookup": ("@sph", "vendor_name")},
+    {"tabel": "sph_item", "judul": "Arah SPH", "lookup": ("@sph", "direction")},
+    {"tabel": "sph_item", "judul": "Revisi SPH", "lookup": ("@sph", "revision_no")},
+    {
+        "tabel": "sph_item",
+        "judul": "HPS Satuan",
+        "rollup": ("@procurement_item", "budget_unit_price", "max"),
+    },
+    {
+        "tabel": "sph_item",
+        "judul": "Selisih HPS",
+        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), {HPS Satuan} == 0, ISBLANK({{unit_price}})), "", '
+        "ROUND({{unit_price}} - {HPS Satuan}, 0))",
+    },
+    {
+        "tabel": "sph_item",
+        "judul": "Status HPS",
+        "rumus": 'IF(OR(ISBLANK({HPS Satuan}), {HPS Satuan} == 0, ISBLANK({{unit_price}})), "", '
+        'IF(ROUND({{unit_price}}, 0) <= ROUND({HPS Satuan}, 0), "masuk HPS", "di atas HPS"))',
+    },
+]
+
 # Warna pilihan nilai (08_UI_UX.md §2). Pewarnaan baris butuh lisensi; warna pilihan tidak.
 WARNA_PILIHAN = {
     "extracted_field.system_status": {
@@ -558,6 +602,8 @@ WARNA_PILIHAN = {
         "kosong": "#e0e0e0",
     },
     "field_review.decision": {"benar": "#8fd68a", "dikoreksi": "#ffe08a", "ditolak": "#ff7a7a"},
+    "contract.direction": {"dari_pelanggan": "#cfe8ff", "ke_vendor": "#ffe0b2"},
+    "sph.direction": {"masuk_dari_vendor": "#c8f0c0", "keluar_ke_pelanggan": "#e0e0e0"},
 }
 
 # Tampilan siap pakai untuk PM. Kolom dol-schema ditulis dengan nama TEKNIS; judul yang tampil
@@ -685,6 +731,75 @@ TAMPILAN_PM: list[dict] = [
         "kolom": ["contract_id", *_KOLOM_RINCIAN],
         "kelompok": ["contract_id"],
         "urut": [("line_no", "asc")],
+        "kunci": True,
+    },
+    {
+        # Kontrak dua arah (Pelanggan -> BUT & BUT -> Vendor/Mitra), dikelompokkan per Arah.
+        "tabel": "contract",
+        "judul": "Daftar Kontrak (Pelanggan & Mitra)",
+        "kolom": [
+            "contract_number",
+            "direction",
+            "contract_type",
+            "work_title",
+            "contract_value",
+            "contract_date",
+            "start_date",
+            "end_date",
+            "duration_text",
+            "bank_account_name",
+            "document_id",
+        ],
+        "kelompok": ["direction"],
+        "urut": [("_dibuat", "desc")],
+        "kunci": True,
+    },
+    {
+        # Penawaran harga yang masuk dari vendor (menyaring keluar SPH terbitan BUT ke klien).
+        "tabel": "sph",
+        "judul": "Penawaran Vendor Masuk",
+        "kolom": [
+            "sph_number",
+            "vendor_name",
+            "revision_no",
+            "project_name",
+            "subtotal_value",
+            "vat_value",
+            "total_price",
+            "validity_text",
+            "spph_number_ref_text",
+            "spph_id",
+            "document_id",
+        ],
+        "filter": [("direction", "eq", "masuk_dari_vendor")],
+        "urut": [("_dibuat", "desc")],
+        "kunci": True,
+    },
+    {
+        # Price matching antar-vendor per item BoQ Permintaan, lengkap dengan selisih vs HPS.
+        "tabel": "sph_item",
+        "judul": "Banding Harga Vendor",
+        "kolom": [
+            "procurement_item_id",
+            "Vendor",
+            "sph_id",
+            "Revisi SPH",
+            "Arah SPH",
+            "description",
+            "brand",
+            "part_number",
+            "quantity",
+            "unit",
+            "unit_price",
+            "HPS Satuan",
+            "Selisih HPS",
+            "Status HPS",
+            "line_total",
+            "Keputusan",
+            "Cek Baris",
+        ],
+        "kelompok": ["procurement_item_id"],
+        "urut": [("unit_price", "asc")],
         "kunci": True,
     },
     {
