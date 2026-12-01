@@ -1041,6 +1041,7 @@ class OllamaExtractor:
             )
         extracted.items = clean_and_number_items(extracted.items, "deskripsi", "nomor")
         self._reconcile_parties(extracted, markdown_text)
+        koreksi_tanggal_dokumen_ejaan(extracted, markdown_text, attr="tanggal_serah_terima")
         if not extracted.daftar_tabel_terstruktur:
             extracted.daftar_tabel_terstruktur = extract_tables_from_markdown(markdown_text) or None
         return extracted

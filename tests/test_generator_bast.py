@@ -253,3 +253,37 @@ def test_harga_hanya_bila_template_memuat_harga():
     draf, _ = _susun(_semua_dikonfirmasi(), sertakan_harga=True)
     assert draf["rincian"][0]["harga_satuan"] == 25000000.0
     assert draf["kepala"]["nilai_kontrak"] == 150000000.0
+
+
+def test_prasyarat_turunan_syarat_serah_terima_ikut_diverifikasi_pm():
+    kontrak, pihak, rincian, syarat = _kontrak_dari_db()
+    syarat_turunan = syarat + [
+        {
+            "line_no": 51,
+            "requirement_type": "lampiran_wajib",
+            "doc_kind": "bard",
+            "requirement_text": "Berita Acara Rekonsiliasi Delivery (BARD)",
+            "clause_ref": "Pasal 9 ayat (3)",
+            "evidence_quote": "(3) Diterbitkan BAUT dan BARD.",
+        },
+        {
+            "line_no": 101,
+            "requirement_type": "syarat_serah_terima",
+            "doc_kind": None,
+            "requirement_text": "Diterbitkan BAUT dan BARD.",
+            "clause_ref": "Pasal 9 ayat (3)",
+            "evidence_quote": "(3) Diterbitkan BAUT dan BARD.",
+        },
+    ]
+    v = _semua_dikonfirmasi()
+    kw = {"kota": "Kota Contoh", "tanggal_serah_terima": "2026-02-15"}
+
+    draf_belum, masalah = susun_draf_bast(kontrak, pihak, rincian, syarat_turunan, v, **kw)
+    assert draf_belum is None
+    assert "belum dikonfirmasi PM: Syarat Serah Terima[0].Isi Klausul" in masalah
+
+    v_ok = dict(v)
+    v_ok["Syarat Serah Terima[0].Isi Klausul"] = "Diterbitkan BAUT dan BARD."
+    draf_siap, masalah_siap = susun_draf_bast(kontrak, pihak, rincian, syarat_turunan, v_ok, **kw)
+    assert masalah_siap == []
+    assert "Berita Acara Rekonsiliasi Delivery (BARD)" in draf_siap["lampiran_wajib"]

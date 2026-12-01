@@ -115,5 +115,38 @@ class TestClassifyFastRule:
         assert conf < 0.90
 
 
+class TestDocumentClassifierProduksi:
+    """Uji langsung DocumentClassifier produksi untuk varian Berita Acara dan kontrak."""
+
+    def test_deteksi_bard_bapp_bapb_sebagai_bast(self):
+        from app.services.classifier import DocumentClassifier
+
+        clf = DocumentClassifier()
+        for judul in (
+            "# BERITA ACARA REKONSILIASI DELIVERY (BARD)\nNo. Kontrak Layanan: PKS.TEL.01/2026",
+            "# BERITA ACARA PEMERIKSAAN PEKERJAAN (BAPP)\nBerdasarkan Kontrak Nomor 12/2026",
+            "# BERITA ACARA PEMERIKSAAN BARANG (BAPB)\nSurat Pesanan Nomor 55/2026",
+        ):
+            doc_type, _ = clf.classify_fast_rule(judul)
+            assert doc_type == "bast", judul
+
+    def test_kontrak_panjang_yang_menyebut_bast_baut_bard_di_pasal_tetap_contract(self):
+        from app.services.classifier import DocumentClassifier
+
+        clf = DocumentClassifier()
+        teks_kontrak = (
+            "## KONTRAK LAYANAN ANTARA PT CONTOH DAN PT BUT\n"
+            "Nomor: K.TEL.010222/HK.810/T1R/2025\n"
+            + ("Pasal pelaksanaan umum pekerjaan.\n" * 160)
+            + "## Pasal 9 PEMERIKSAAN DAN PENERIMAAN PEKERJAAN\n"
+            "Berdasarkan Berita Acara Uji Terima (BAUT) dan Berita Acara Rekonsiliasi Delivery "
+            "(BARD) diterbitkan Berita Acara Serah Terima (BAST). Lampiran penagihan: Asli BAST, "
+            "Berita Acara Pemeriksaan Pekerjaan (BAPP).\n"
+        )
+        assert len(teks_kontrak) > 4000
+        doc_type, conf = clf.classify_fast_rule(teks_kontrak)
+        assert doc_type == "contract" and conf >= 0.95
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

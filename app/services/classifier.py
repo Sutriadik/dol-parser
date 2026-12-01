@@ -56,6 +56,12 @@ _RULES: dict[str, list[tuple[str, float]]] = {
         (r"\bBERITA\s+ACARA\s+PENYELESAIAN\b", 2.5),
         (r"\bBERITA\s+ACARA\s+PENERIMAAN\s+PEKERJAAN\b", 3.0),
         (r"\bBERITA\s+ACARA\s+UJI\s+TERIMA\b", 2.0),
+        (r"\bBERITA\s+ACARA\s+REKONSILIASI\s+DELIVERY\b", 3.5),
+        (r"\bBARD\b", 2.5),
+        (r"\bBERITA\s+ACARA\s+PEMERIKSAAN\s+PEKERJAAN\b", 3.0),
+        (r"\bBAPP\b", 2.0),
+        (r"\bBERITA\s+ACARA\s+PEMERIKSAAN\s+BARANG\b", 3.0),
+        (r"\bBAPB\b", 2.0),
     ],
 }
 MIN_SCORE = 2.0
@@ -107,7 +113,7 @@ class DocumentClassifier:
                     score += weight * 1.5  # kata kunci di judul/kop jauh lebih bermakna
                 elif re.search(pattern, window):
                     score += weight
-                elif re.search(pattern, rest):
+                elif doc_type != "bast" and re.search(pattern, rest):
                     score += weight * REST_WEIGHT
             scores[doc_type] = score
         return scores

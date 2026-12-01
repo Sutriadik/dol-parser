@@ -440,3 +440,28 @@ def test_spk_label_nama_multibaris_memulihkan_penandatangan_menempel():
 
     assert data["Pihak Pertama"]["Nama Representative"] == "Andi Wijaya Saputra"
     assert any(p["pihak"] == "Pihak Pertama" and p["jenis"] == "dipulihkan" for p in perubahan)
+
+
+def test_bast_pasangkan_penandatangan_dan_koreksi_tanggal_serah_terima_ejaan():
+    from app.extractors.reconcile import koreksi_tanggal_dokumen_ejaan
+    from app.schemas.bast import BASTExtractionSchema
+
+    data = _data("BUDI SANTOSO", "DIREKTUR", "ANDI WIJAYA", "MANAGER")
+    perubahan = pasangkan_penandatangan(data, _ir(_ttd_dua_kolom()))
+    assert data["Pihak Pertama"]["Nama Representative"] == "ANDI WIJAYA"
+    assert data["Pihak Kedua"]["Nama Representative"] == "BUDI SANTOSO"
+    assert {p["jenis"] for p in perubahan} == {"diganti"}
+
+    bast = BASTExtractionSchema.model_validate(
+        {
+            "Pihak Pertama": {"Nama Perusahaan": PP, "Nama Representative": "Andi Wijaya"},
+            "Pihak Kedua": {"Nama Perusahaan": PK, "Nama Representative": "Budi Santoso"},
+            "Tanggal Serah Terima": None,
+        }
+    )
+    md = (
+        "Pada hari ini, Rabu tanggal Dua Puluh Tujuh bulan November tahun Dua Ribu Dua Puluh "
+        "Enam, telah dilakukan serah terima pekerjaan."
+    )
+    koreksi_tanggal_dokumen_ejaan(bast, md, attr="tanggal_serah_terima")
+    assert bast.tanggal_serah_terima == "27 November 2026"

@@ -376,7 +376,9 @@ class OpenADEEngine:
         data = extracted.model_dump(by_alias=True)
         # Wakil pihak dicocokkan dengan kolom tanda tangan (bbox), sesudah LLM dan sebelum
         # validasi, supaya status bukti dan aturan wakil pihak memakai nilai yang sudah dicek.
-        penandatangan = pasangkan_penandatangan(data, ir) if detected_type == "contract" else []
+        penandatangan = (
+            pasangkan_penandatangan(data, ir) if detected_type in ("contract", "bast") else []
+        )
 
         t = time.time()
         validation = validate_extraction(detected_type, data)

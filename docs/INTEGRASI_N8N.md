@@ -223,6 +223,34 @@ curl -X POST localhost:8000/api/v1/jobs \
 curl "localhost:8000/api/v1/jobs/<job_id>?include_result=true" -H "X-API-Key: $OPENADE_API_KEY"
 ```
 
+### Menyusun draf BAST dari kontrak terverifikasi (`POST /api/v1/bast/draft`)
+
+Saat kontrak di NocoDB sudah melewati gerbang `kesiapan_bast`, n8n dapat memanggil endpoint
+sinkron ini (deterministik, tanpa OCR/LLM) dengan baris `contract`, `contract_party`,
+`contract_item`, `contract_requirement`, serta `extracted_fields` + `reviews` (atau langsung
+`nilai_terverifikasi`):
+
+```bash
+curl -X POST localhost:8000/api/v1/bast/draft \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $OPENADE_API_KEY" \
+  -d '{
+    "kontrak": {"currency": "IDR"},
+    "pihak": [...],
+    "rincian": [...],
+    "syarat": [...],
+    "extracted_fields": [...],
+    "reviews": [...],
+    "kota": "Bandung",
+    "tanggal_serah_terima": "2026-02-15"
+  }'
+```
+
+Respons selalu HTTP `200`: bila `siap` bernilai `true`, field `draf` berisi struktur `kepala`,
+`penyerah`, `penerima`, `rincian`, dan `lampiran_wajib` siap kirim ke layanan render; bila
+masih ada field wajib belum dikonfirmasi PM, `siap` bernilai `false`, `draf` = `null`, dan
+rincian kekurangannya ada di `masalah`.
+
 ---
 
 ## Batas yang perlu diketahui

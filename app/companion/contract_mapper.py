@@ -440,6 +440,151 @@ def _jangka_waktu(teks: str | None):
     return None, None
 
 
+LINE_NO_PRASYARAT_SERAH = 51
+
+_LOKASI_PELAKSANAAN = re.compile(
+    r"lokasi\s+(?:pelaksanaan(?:\s+pekerjaan)?|pekerjaan|instalasi(?:\s*/\s*layanan)?)"
+    r"(?:\s+sebagaimana\s+dimaksud[^:\n]{0,80}?)?"
+    r"(?:\s*(?::|adalah|yaitu|bertempat\s+di|\bdi\b))\s+([^\n]+)",
+    re.IGNORECASE,
+)
+_LOKASI_ABAIKAN = re.compile(r"^(?:sesuai|tersebut|sebagaimana|terlampir)\b", re.IGNORECASE)
+
+_TANGGAL_TEKS = r"(\d{1,2}\s+[A-Za-z]+\s+\d{4}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}-\d{2}-\d{2})"
+_BATAS_DELIVERY = re.compile(
+    r"(?:target\s+waktu\s+delivery|batas\s+waktu\s+(?:delivery|pengiriman|penyerahan)"
+    r"|waktu\s+delivery(?:\s+layanan)?(?:\s*\([^)\n]+\))?)"
+    r"[^\n.]{0,160}?(?:selambat[-\s]*lambatnya|paling\s+lambat|maksimal)\s+"
+    r"(?:tanggal\s+)?" + _TANGGAL_TEKS,
+    re.IGNORECASE,
+)
+
+_POLA_JENIS_DOKUMEN_LAMPIRAN: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("baut", re.compile(r"\bberita\s+acara\s+uji\s+terima\b|\bbaut\b|\buat\b", re.I)),
+    ("bard", re.compile(r"\bberita\s+acara\s+rekonsiliasi\s+delivery\b|\bbard\b", re.I)),
+    ("bapp", re.compile(r"\bberita\s+acara\s+pemeriksaan\s+pekerjaan\b|\bbapp\b", re.I)),
+    ("bapb", re.compile(r"\bberita\s+acara\s+pemeriksaan\s+barang\b|\bbapb\b", re.I)),
+    ("bast_vendor", re.compile(r"\bbast\s+(?:vendor|mitra)\b", re.I)),
+    ("surat_jalan", re.compile(r"\bsurat\s+jalan\b|\bdelivery\s+order\b|\bdo\b", re.I)),
+    ("sertifikat_garansi", re.compile(r"\bsertifikat\s+garansi\b|\bgaransi\s+resmi\b", re.I)),
+    ("jaminan_pelaksanaan", re.compile(r"\bjaminan\s+pelaksanaan\b", re.I)),
+    (
+        "laporan_pekerjaan",
+        re.compile(r"\blaporan\s+(?:pekerjaan|bulanan|pemeliharaan|kegiatan|pelaksanaan)\b", re.I),
+    ),
+    (
+        "pemberitahuan_serah_terima",
+        re.compile(
+            r"\bpemberitahuan\s+tertulis\b|\bdelivery\s+notice\b|"
+            r"\bmemberitahukan\s+secara\s+tertulis\b",
+            re.I,
+        ),
+    ),
+)
+
+_PRASYARAT_SERAH_ATURAN: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "baut",
+        re.compile(r"\bberita\s+acara\s+uji\s+terima\b|\bbaut\b", re.I),
+        "Berita Acara Uji Terima (BAUT)",
+    ),
+    (
+        "bard",
+        re.compile(r"\bberita\s+acara\s+rekonsiliasi\s+delivery\b|\bbard\b", re.I),
+        "Berita Acara Rekonsiliasi Delivery (BARD)",
+    ),
+    (
+        "bapp",
+        re.compile(r"\bberita\s+acara\s+pemeriksaan\s+pekerjaan\b|\bbapp\b", re.I),
+        "Berita Acara Pemeriksaan Pekerjaan (BAPP)",
+    ),
+    (
+        "bapb",
+        re.compile(r"\bberita\s+acara\s+pemeriksaan\s+barang\b|\bbapb\b", re.I),
+        "Berita Acara Pemeriksaan Barang (BAPB)",
+    ),
+    (
+        "pemberitahuan_serah_terima",
+        re.compile(
+            r"\bmemberitahukan\s+secara\s+tertulis\b[^\n.]{0,120}"
+            r"\b(?:sebelum|menyerahkan|pemeriksaan|uji\s+terima)\b",
+            re.I,
+        ),
+        "Pemberitahuan Tertulis Sebelum Serah Terima",
+    ),
+)
+
+
+def _lokasi_pelaksanaan(markdown: str) -> str | None:
+    """Ambil lokasi instalasi/pelaksanaan pekerjaan di lapangan dari teks kontrak."""
+    if not markdown:
+        return None
+    for m in _LOKASI_PELAKSANAAN.finditer(markdown):
+        nilai = re.sub(r"\s+", " ", m.group(1)).strip(" .;:-")
+        if len(nilai) < 8 or _LOKASI_ABAIKAN.match(nilai):
+            continue
+        return nilai
+    return None
+
+
+def _batas_delivery(markdown: str) -> tuple[str | None, str | None]:
+    """Ambil tanggal batas waktu delivery/penyerahan bila tertulis eksplisit di kontrak."""
+    if not markdown:
+        return None, None
+    for m in _BATAS_DELIVERY.finditer(markdown):
+        teks = re.sub(r"\s+", " ", m.group(1)).strip()
+        tgl_iso = iso(parse_indonesian_date(teks))
+        if tgl_iso:
+            return teks, tgl_iso
+    return None, None
+
+
+def _jenis_dokumen_lampiran(teks: str) -> str:
+    """Petakan teks bebas syarat lampiran BAST ke kategori baku dol_schema (`doc_kind`)."""
+    for kode, pola in _POLA_JENIS_DOKUMEN_LAMPIRAN:
+        if pola.search(teks):
+            return kode
+    return "lainnya"
+
+
+def _prasyarat_lampiran_dari_serah_terima(
+    serah_mentah: list[Any],
+    sudah_ada_kinds: set[str],
+    result: dict[str, Any],
+    doc_key: str,
+) -> list[dict[str, Any]]:
+    """
+    Turunkan dokumen prasyarat BAST (BAUT, BARD, BAPP, BAPB, pemberitahuan tertulis) yang
+    disebut eksplisit di `Syarat Serah Terima` menjadi baris `lampiran_wajib` ber-`doc_kind`.
+    """
+    hasil: list[dict[str, Any]] = []
+    for j, klausul in enumerate(serah_mentah if isinstance(serah_mentah, list) else []):
+        teks = txt(klausul.get("Isi Klausul")) if isinstance(klausul, dict) else None
+        if not teks:
+            continue
+        ev = evidence_for(result, f"Syarat Serah Terima[{j}].Isi Klausul") or {}
+        pasal = txt(klausul.get("Nomor Pasal"))
+        kutipan = txt(ev.get("evidence_text"))
+        halaman = ev.get("page")
+        for kode, pola, label in _PRASYARAT_SERAH_ATURAN:
+            if kode in sudah_ada_kinds or not pola.search(teks):
+                continue
+            sudah_ada_kinds.add(kode)
+            hasil.append(
+                {
+                    "_contract_ref": doc_key,
+                    "line_no": LINE_NO_PRASYARAT_SERAH + len(hasil),
+                    "requirement_type": "lampiran_wajib",
+                    "doc_kind": kode,
+                    "requirement_text": label,
+                    "clause_ref": pasal,
+                    "evidence_page": halaman,
+                    "evidence_quote": kutipan,
+                }
+            )
+    return hasil
+
+
 def map_contract(
     result: dict[str, Any], pdf_path: Path | None = None
 ) -> dict[str, list[dict[str, Any]]]:
@@ -464,6 +609,47 @@ def map_contract(
             x for x in (document["validation_notes"], peran["catatan"]) if x
         )
 
+    lokasi_pelaksanaan = _lokasi_pelaksanaan(markdown)
+    delivery_teks, delivery_iso = _batas_delivery(markdown)
+    serah_mentah = data.get("Syarat Serah Terima") or []
+
+    # Lampiran wajib BAST = separuh checklist gabungan (briefing hlm. 11 & 15). Halaman dan
+    # kutipan diambil dari bukti grounding, supaya PM bisa mengecek tanpa membaca ulang.
+    # line_no = indeks mentah + 1, sama dengan "Syarat Lampiran Wajib BAST[i]" di Hasil
+    # Ekstraksi -- generator mencari keputusan PM lewat indeks itu.
+    requirements = []
+    sudah_ada_kinds: set[str] = set()
+    for i, mentah in enumerate(lampiran_mentah):
+        teks = txt(mentah)
+        if not teks:
+            continue
+        kode_dok = _jenis_dokumen_lampiran(teks)
+        if kode_dok != "lainnya":
+            sudah_ada_kinds.add(kode_dok)
+        ev = evidence_for(result, f"Syarat Lampiran Wajib BAST[{i}]") or {}
+        kutipan = txt(ev.get("evidence_text"))
+        requirements.append(
+            {
+                "_contract_ref": doc_key,
+                "line_no": i + 1,
+                "requirement_type": "lampiran_wajib",
+                "doc_kind": kode_dok,
+                "requirement_text": teks,
+                "clause_ref": _cari_pasal_rujukan(markdown, kutipan),
+                "evidence_page": ev.get("page"),
+                "evidence_quote": kutipan,
+            }
+        )
+
+    prasyarat_serah = _prasyarat_lampiran_dari_serah_terima(
+        serah_mentah, sudah_ada_kinds, result, doc_key
+    )
+    requirements.extend(prasyarat_serah)
+
+    # Ringkasan di kolom contract.bast_terms: pakai Syarat Lampiran Wajib BAST bila ada; bila
+    # kosong namun pasal serah terima menyebut prasyarat (mis. BAUT/BARD), tampilkan ringkasannya.
+    ringkas_bast = lampiran or [r["requirement_text"] for r in prasyarat_serah]
+
     nomor_kontrak = txt(data.get("Nomor Kontrak Kerja"))
     contract = {
         "_document_ref": doc_key,
@@ -473,12 +659,15 @@ def map_contract(
         "contract_number_internal": txt(data.get("Nomor Kontrak Internal")),
         "work_title": txt(data.get("Nama Pekerjaan")),
         "location_text": txt(data.get("Lokasi")),
+        "work_location_text": lokasi_pelaksanaan,
         "contract_date_text": tanggal_teks,
         "contract_date": iso(parse_indonesian_date(tanggal_teks)),
         "start_date_text": mulai_teks,
         "start_date": iso(parse_indonesian_date(mulai_teks)),
         "end_date_text": selesai_teks,
         "end_date": iso(parse_indonesian_date(selesai_teks)),
+        "delivery_deadline_text": delivery_teks,
+        "delivery_deadline": delivery_iso,
         "duration_text": txt(data.get("Durasi Kerja")) or jangka,
         "contract_value": num(data.get("Total Harga Pekerjaan")),
         "subtotal_value": num(data.get("sub total")),
@@ -487,7 +676,7 @@ def map_contract(
         "currency": "IDR",
         "payment_mechanism": txt(data.get("Mekanisme Skema Pembayaran")),
         "penalty_terms": txt(data.get("Persentase Sanksi/Penalti")),
-        "bast_terms": "\n".join(f"- {x}" for x in lampiran) or None,
+        "bast_terms": "\n".join(f"- {x}" for x in ringkas_bast) or None,
         "bank_name": txt(data.get("Nama Bank")),
         "bank_account_number": txt(data.get("Nomor Rekening Bank")),
         "bank_account_name": txt(data.get("Nama Rekening Bank")),
@@ -536,33 +725,8 @@ def map_contract(
             }
         )
 
-    # Lampiran wajib BAST = separuh checklist gabungan (briefing hlm. 11 & 15). Halaman dan
-    # kutipan diambil dari bukti grounding, supaya PM bisa mengecek tanpa membaca ulang.
-    # line_no = indeks mentah + 1, sama dengan "Syarat Lampiran Wajib BAST[i]" di Hasil
-    # Ekstraksi -- generator mencari keputusan PM lewat indeks itu.
-    requirements = []
-    for i, mentah in enumerate(lampiran_mentah):
-        teks = txt(mentah)
-        if not teks:
-            continue
-        ev = evidence_for(result, f"Syarat Lampiran Wajib BAST[{i}]") or {}
-        kutipan = txt(ev.get("evidence_text"))
-        requirements.append(
-            {
-                "_contract_ref": doc_key,
-                "line_no": i + 1,
-                "requirement_type": "lampiran_wajib",
-                "requirement_text": teks,
-                "clause_ref": _cari_pasal_rujukan(markdown, kutipan),
-                "evidence_page": ev.get("page"),
-                "evidence_quote": kutipan,
-            }
-        )
-
     # Syarat serah terima dan boleh parsial: satu baris per ayat/butir berisi teks, pasal, dan
-    # kutipan (briefing hlm. 11). Hanya disimpan; urutan BAUT -> BAST atau tenggat pemeriksaan
-    # tidak ditafsirkan menjadi aturan. Generator dan checklist BAST hanya membaca lampiran_wajib.
-    serah_mentah = data.get("Syarat Serah Terima") or []
+    # kutipan (briefing hlm. 11).
     for j, klausul in enumerate(serah_mentah if isinstance(serah_mentah, list) else []):
         teks = txt(klausul.get("Isi Klausul")) if isinstance(klausul, dict) else None
         if not teks:
@@ -573,6 +737,7 @@ def map_contract(
                 "_contract_ref": doc_key,
                 "line_no": LINE_NO_SERAH_TERIMA + j,
                 "requirement_type": _jenis_syarat_serah_terima(teks),
+                "doc_kind": None,
                 "requirement_text": teks,
                 "clause_ref": txt(klausul.get("Nomor Pasal")),
                 "evidence_page": ev.get("page"),

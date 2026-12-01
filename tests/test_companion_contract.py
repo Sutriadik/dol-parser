@@ -1079,3 +1079,64 @@ def test_lampiran_wajib_mendapat_pasal_rujukan_dari_markdown():
         if r["requirement_type"] == "lampiran_wajib"
     ]
     assert [r["clause_ref"] for r in lampiran_ambigu] == [None, None]
+
+
+def test_lokasi_pelaksanaan_dan_batas_delivery_terpisah_dari_masa_layanan():
+    raw = _sample_contract_extraction()
+    raw["data"]["Jangka Waktu"] = "02 Januari 2025 sampai dengan 31 Desember 2025"
+    raw["markdown"] = (
+        "## Pasal 1\n"
+        "- (3) Lokasi pelaksanaan Pekerjaan sebagaimana dimaksud dalam Kontrak Layanan ini "
+        "adalah Kampus UIN Contoh Bukittinggi, Kab. Agam, Sumatera Barat 26181.\n"
+        "## Pasal 4\n"
+        "- (1) Target waktu delivery Pekerjaan selambatlambatnya tanggal 05 Januari 2025.\n"
+    )
+    kontrak = map_contract(raw)["contract"][0]
+    assert kontrak["work_location_text"] == (
+        "Kampus UIN Contoh Bukittinggi, Kab. Agam, Sumatera Barat 26181"
+    )
+    assert kontrak["delivery_deadline_text"] == "05 Januari 2025"
+    assert kontrak["delivery_deadline"] == "2025-01-05"
+    assert kontrak["end_date"] == "2025-12-31"
+
+
+def test_doc_kind_dan_prasyarat_baut_bard_dari_syarat_serah_terima():
+    raw = _sample_contract_extraction()
+    raw["data"]["Syarat Lampiran Wajib BAST"] = None
+    raw["data"]["Syarat Serah Terima"] = [
+        {"Nomor Pasal": "Pasal 9 ayat (3)", "Isi Klausul": BAUT_BARD},
+        {
+            "Nomor Pasal": "Pasal 9 ayat (1)",
+            "Isi Klausul": (
+                "BUT wajib memberitahukan secara tertulis paling lambat 3 hari kerja "
+                "sebelum menyerahkan hasil pekerjaan."
+            ),
+        },
+    ]
+    payload = map_contract(raw)
+    assert validate_payload(payload) == []
+
+    lampiran = [
+        r for r in payload["contract_requirement"] if r["requirement_type"] == "lampiran_wajib"
+    ]
+    assert [(r["line_no"], r["doc_kind"], r["clause_ref"]) for r in lampiran] == [
+        (51, "baut", "Pasal 9 ayat (3)"),
+        (52, "bard", "Pasal 9 ayat (3)"),
+        (53, "pemberitahuan_serah_terima", "Pasal 9 ayat (1)"),
+    ]
+    assert "Berita Acara Uji Terima (BAUT)" in payload["contract"][0]["bast_terms"]
+
+    # Jika sudah eksplisit di Syarat Lampiran Wajib BAST, doc_kind tidak diduplikasi.
+    raw_eksplisit = _dengan_serah_terima(
+        {"Nomor Pasal": "Pasal 9 ayat (3)", "Isi Klausul": BAUT_BARD}
+    )
+    lampiran2 = [
+        r
+        for r in map_contract(raw_eksplisit)["contract_requirement"]
+        if r["requirement_type"] == "lampiran_wajib"
+    ]
+    assert [(r["line_no"], r["doc_kind"]) for r in lampiran2] == [
+        (1, "surat_jalan"),
+        (2, "baut"),
+        (51, "bard"),
+    ]

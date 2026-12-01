@@ -362,28 +362,34 @@ def lengkapi_keterangan_ppn(ext: BaseModel, markdown_text: str, attr_persen: str
             setattr(ext, attr_persen, tarif_unik[0])
 
 
-def koreksi_tanggal_dokumen_ejaan(ext: BaseModel, markdown_text: str) -> None:
+def koreksi_tanggal_dokumen_ejaan(
+    ext: BaseModel, markdown_text: str, attr: str = "tanggal_pembuatan_dokumen"
+) -> None:
     """
-    Ganti `tanggal_pembuatan_dokumen` bila dokumen menuliskannya dalam ejaan kata-kata tunggal
-    ("Tanggal DUA PULUH TIGA Bulan JULI Tahun DUA RIBU DUA PULUH ENAM") sementara isian LLM
-    kosong atau tidak ada di dokumen (karangan LLM, bukan tanggal sah lain di dokumen).
+    Ganti tanggal pembuatan/serah-terima dokumen bila dokumen menuliskannya dalam ejaan kata-kata
+    tunggal ("Tanggal DUA PULUH TIGA Bulan JULI Tahun DUA RIBU DUA PULUH ENAM") sementara isian
+    LLM kosong atau tidak ada di dokumen (karangan LLM, bukan tanggal sah lain di dokumen).
     """
     unik = list(dict.fromkeys(find_spelled_dates(markdown_text)))
     if len(unik) != 1:
         return
     d_ejaan = unik[0]
-    sekarang = getattr(ext, "tanggal_pembuatan_dokumen", None)
+    sekarang = getattr(ext, attr, None)
     d_llm = parse_id_date(sekarang) if sekarang else None
     if d_llm == d_ejaan:
         return
     if d_llm is not None and d_llm in find_dates(markdown_text):
         return
     pengganti = format_id_date(d_ejaan)
+    alias = next(
+        (info.alias or attr for name, info in type(ext).model_fields.items() if name == attr),
+        attr,
+    )
     logger.warning(
-        f"Tanggal Pembuatan Dokumen '{sekarang}' tidak tertulis di dokumen; memakai tanggal "
+        f"{alias} '{sekarang}' tidak tertulis di dokumen; memakai tanggal "
         f"ejaan kata-kata '{pengganti}'."
     )
-    ext.tanggal_pembuatan_dokumen = pengganti
+    setattr(ext, attr, pengganti)
 
 
 _HANYA_TANGGAL = re.compile(r"\d{1,2}\s+[A-Za-z]+\s+\d{4}")

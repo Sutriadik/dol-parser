@@ -16,7 +16,9 @@ import uvicorn
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
+from app.companion.generator import hitung_nilai_terverifikasi, susun_draf_bast
 from app.companion.payload import build_companion_payload, payload_note
 from app.config import config
 from app.document_ir.adapter import content_hash
@@ -661,6 +663,53 @@ def list_jobs_endpoint(limit: int = 50, document_id: str = None):
             "jobs": [j.summary() for j in job_queue.find_by_document(document_id)],
         }
     return {"stats": job_queue.stats(), "jobs": job_queue.list_jobs(limit=limit)}
+
+
+class BastDraftRequest(BaseModel):
+    """Masukan n8n dari tabel dol_schema untuk menyusun draf BAST secara deterministik."""
+
+    kontrak: dict
+    pihak: list[dict]
+    rincian: list[dict]
+    syarat: list[dict] = Field(default_factory=list)
+    extracted_fields: list[dict] = Field(default_factory=list)
+    reviews: list[dict] = Field(default_factory=list)
+    nilai_terverifikasi: dict[str, str] | None = None
+    kota: str | None = None
+    tanggal_serah_terima: str | None = None
+    volume_diserahkan: dict[int, float] | None = None
+    sertakan_harga: bool = False
+
+
+@app.post(
+    "/api/v1/bast/draft",
+    dependencies=[Depends(require_api_key)],
+    tags=["Integrasi n8n"],
+    summary="Susun data draf BAST deterministik dari kontrak terverifikasi PM",
+    description=(
+        "Membaca nilai yang sudah dikonfirmasi PM (atau menghitungnya dari extracted_fields + "
+        "reviews), lalu menyusun kepala, penyerah/penerima, rincian, dan lampiran wajib BAST. "
+        "Menolak menyusun draf (`siap=false`) bila masih ada field wajib yang belum dikunci PM."
+    ),
+)
+def build_bast_draft_endpoint(req: BastDraftRequest):
+    nilai = req.nilai_terverifikasi
+    if nilai is None:
+        nilai = hitung_nilai_terverifikasi(
+            req.extracted_fields, req.reviews, contract_item=req.rincian
+        )
+    draf, masalah = susun_draf_bast(
+        req.kontrak,
+        req.pihak,
+        req.rincian,
+        req.syarat,
+        nilai,
+        kota=req.kota,
+        tanggal_serah_terima=req.tanggal_serah_terima,
+        volume_diserahkan=req.volume_diserahkan,
+        sertakan_harga=req.sertakan_harga,
+    )
+    return {"siap": draf is not None, "draf": draf, "masalah": masalah}
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.companion.contract_mapper import LINE_NO_PRASYARAT_SERAH, LINE_NO_SERAH_TERIMA
+
 _PIHAK_FIELD = {"PIHAK PERTAMA": "Pihak Pertama", "PIHAK KEDUA": "Pihak Kedua"}
 _ITEM = "List Item/Barang[{i}].{f}"
 _WAJIB_KEPALA = ("Nomor Kontrak Kerja", "Nama Pekerjaan", "Tanggal Pembuatan Dokumen")
@@ -201,11 +203,37 @@ def susun_draf_bast(
     if not baris:
         masalah.append("kontrak tidak punya rincian pekerjaan")
 
+    serah_sumber = [r for r in syarat if (r.get("line_no") or 0) >= LINE_NO_SERAH_TERIMA]
+    klausul_diterima: dict[str, bool] = {}
+
     lampiran = []
     for s in syarat:
         if s.get("requirement_type") != "lampiran_wajib":
             continue
-        lampiran.append(wajib(f"Syarat Lampiran Wajib BAST[{s['line_no'] - 1}]"))
+        line_no = s.get("line_no") or 0
+        if line_no < LINE_NO_PRASYARAT_SERAH:
+            lampiran.append(wajib(f"Syarat Lampiran Wajib BAST[{line_no - 1}]"))
+            continue
+        sumber = next(
+            (
+                r
+                for r in serah_sumber
+                if (s.get("evidence_quote") and r.get("evidence_quote") == s.get("evidence_quote"))
+                or (s.get("clause_ref") is not None and r.get("clause_ref") == s.get("clause_ref"))
+            ),
+            None,
+        )
+        if sumber is None:
+            masalah.append(
+                f"belum dikonfirmasi PM: {s.get('requirement_text') or f'Syarat[{line_no}]'}"
+            )
+            continue
+        idx_sumber = sumber["line_no"] - LINE_NO_SERAH_TERIMA
+        field_sumber = f"Syarat Serah Terima[{idx_sumber}].Isi Klausul"
+        if field_sumber not in klausul_diterima:
+            klausul_diterima[field_sumber] = wajib(field_sumber) not in (None, "")
+        if klausul_diterima[field_sumber]:
+            lampiran.append(s.get("requirement_text"))
 
     if masalah:
         return None, masalah

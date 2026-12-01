@@ -219,3 +219,40 @@ def test_payload_kontrak_dan_sph_lolos_json_schema_dol_schema():
         assert payload is not None
         galat = list(validator.iter_errors(payload))
         assert galat == [], f"{nama} gagal payload.schema.json: {[e.message for e in galat]}"
+
+
+def test_endpoint_bast_draft_siap_dan_tolak_belum_konfirmasi(monkeypatch):
+    from tests.test_generator_bast import _kontrak_dari_db, _semua_dikonfirmasi
+
+    kontrak, pihak, rincian, syarat = _kontrak_dari_db()
+    body = {
+        "kontrak": kontrak,
+        "pihak": pihak,
+        "rincian": rincian,
+        "syarat": syarat,
+        "nilai_terverifikasi": _semua_dikonfirmasi(),
+        "kota": "Bandung",
+        "tanggal_serah_terima": "2026-02-15",
+    }
+
+    monkeypatch.setattr(config, "API_KEY", "rahasia-uji")
+    with TestClient(main.app) as c:
+        tanpa_kunci = c.post("/api/v1/bast/draft", json=body)
+        assert tanpa_kunci.status_code == 401
+
+        r_ok = c.post("/api/v1/bast/draft", json=body, headers={"X-API-Key": "rahasia-uji"})
+        assert r_ok.status_code == 200
+        j_ok = r_ok.json()
+        assert j_ok["siap"] is True
+        assert j_ok["masalah"] == []
+        assert j_ok["draf"]["kepala"]["kota_serah_terima"] == "Bandung"
+
+        body_kurang = dict(body, nilai_terverifikasi={})
+        r_fail = c.post(
+            "/api/v1/bast/draft", json=body_kurang, headers={"X-API-Key": "rahasia-uji"}
+        )
+        assert r_fail.status_code == 200
+        j_fail = r_fail.json()
+        assert j_fail["siap"] is False
+        assert j_fail["draf"] is None
+        assert "belum dikonfirmasi PM: Nomor Kontrak Kerja" in j_fail["masalah"]
