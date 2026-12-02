@@ -346,6 +346,13 @@ class ContractExtractionSchema(BaseModel):
     def _rapikan_nomor_dokumen(cls, v):
         return normalize_document_number(v)
 
+    @field_validator("daftar_nomor_kontrak", mode="after")
+    @classmethod
+    def _rapikan_daftar_nomor(cls, v):
+        if not isinstance(v, list):
+            return v
+        return [normalize_document_number(x) if isinstance(x, str) else x for x in v]
+
     # Alasan yang sama dengan nomor dokumen: berlaku untuk setiap pemanggil. LLM sering ikut
     # menyalin judul surat ("Berita Acara Klarifikasi dan Negosiasi ...", "Nota Pesanan ...").
     @field_validator("nama_pekerjaan", mode="after")

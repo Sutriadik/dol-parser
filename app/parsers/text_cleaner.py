@@ -658,10 +658,18 @@ def clean_footer_noise(text: str) -> str:
 
 def fix_number_formatting(text: str) -> str:
     """
-    Normalisasi format angka rupiah agar konsisten.
-    '166.500.000-' → '166.500.000' (hilangkan dash trailing)
+    Normalisasi format angka rupiah & simbol permil agar konsisten.
+    - '166.500.000-' → '166.500.000' (hilangkan dash trailing)
+    - '1%e (satu permil)' / '1% (satu permil)' → '1‰ (satu permil)'
     """
     text = re.sub(r"(\d{1,3}(?:\.\d{3})+)\s*[-–—](?!\d)", r"\1", text)
+    text = re.sub(r"\b(\d+(?:[.,]\d+)?)\s*%[eo°]\b", r"\1‰", text)
+    text = re.sub(
+        r"\b(\d+(?:[.,]\d+)?)\s*%(?=\s*\([^)]*permil[^)]*\)|\s*permil\b)",
+        r"\1‰",
+        text,
+        flags=re.IGNORECASE,
+    )
     return text
 
 

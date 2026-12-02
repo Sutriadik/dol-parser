@@ -697,3 +697,30 @@ def test_rollup_hanya_dipakai_pada_relasi_ke_anak():
         induk_bt = set(ns._relasi(k["tabel"]).values())
         relasi = k["rollup"][0].lstrip("@")
         assert relasi not in induk_bt, f"{k['tabel']}.{k['judul']} memakai Rollup atas relasi bt"
+
+
+def test_tampilan_handoff_network_tanpa_harga_dan_doc_kind():
+    from scripts import nocodb_setup as ns
+
+    view_by_title = {t["judul"]: t for t in ns.TAMPILAN_PM}
+
+    syarat_view = view_by_title["Syarat & Klausul Kontrak"]
+    assert "doc_kind" in syarat_view["kolom"]
+
+    handoff = view_by_title["Handoff ke Network (Tanpa Harga)"]
+    kolom_terlarang_kontrak = {
+        "contract_value",
+        "subtotal_value",
+        "vat_value",
+        "vat_percentage",
+        "bank_name",
+        "bank_account_number",
+        "bank_account_name",
+    }
+    assert not (set(handoff["kolom"]) & kolom_terlarang_kontrak)
+    assert "work_location_text" in handoff["kolom"]
+    assert "delivery_deadline" in handoff["kolom"]
+
+    deliv = view_by_title["Deliverables Network (Tanpa Harga)"]
+    assert not (set(deliv["kolom"]) & {"unit_price", "line_total"})
+    assert "evidence_kind" in deliv["kolom"]

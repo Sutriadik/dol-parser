@@ -163,7 +163,41 @@ def iter_leaf_fields(data: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
 
 
 _VOLUME_KEYS = {"volume", "Volume / Qty", "Volume"}
+_PERIOD_KEYS = {"Periode/Durasi"}
 _ITEM_FIELD_RE = re.compile(r"^(.+)\[(\d+)\]\.([^.]+)$")
+
+
+def _potong_sekitar(text: str, value: Any, max_len: int = 300) -> str:
+    """Potong kutipan bukti berpusat di lokasi kecocokan bila blok sumber > 300 karakter."""
+    if not text or len(text) <= max_len:
+        return text
+    kandidat: list[str] = []
+    if value is not None:
+        raw = str(value).strip()
+        if raw:
+            kandidat.append(raw)
+            angka = sorted(re.findall(r"[A-Za-z0-9\-./]{5,}", raw), key=len, reverse=True)
+            kandidat.extend(angka[:3])
+            kata = [w for w in canon(raw).split() if len(w) >= 3]
+            if len(kata) >= 2:
+                kandidat.append(" ".join(kata[:2]))
+                kandidat.append(" ".join(kata[-2:]))
+    pos = -1
+    tl = text.lower()
+    for q in kandidat:
+        idx = tl.find(q.lower())
+        if idx >= 0:
+            pos = idx
+            break
+    if pos < 0 or pos <= max_len - 40:
+        return text[:max_len]
+    start = max(0, pos - max_len // 3)
+    end = min(len(text), start + max_len)
+    if end == len(text):
+        start = max(0, len(text) - max_len)
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(text) else ""
+    return f"{prefix}{text[start:end]}{suffix}"
 
 
 def _locate_table_item_quantity(
@@ -173,12 +207,14 @@ def _locate_table_item_quantity(
     ir: DocumentIR,
 ) -> EvidenceMatch | None:
     """
-    Cari volume item (termasuk angka 1-2 digit seperti Qty=1 atau Vol=10) pada kolom Qty/Vol
-    di baris tabel yang uraian itemnya sama. Tidak pernah mencocokkan terhadap kolom No.
+    Cari volume/periode item (termasuk angka 1-2 digit seperti Qty=1, Vol=10, atau Periode=12)
+    pada kolom Qty/Vol/Periode di baris tabel yang uraian itemnya sama. Tidak pernah
+    mencocokkan terhadap kolom No.
     """
     m = _ITEM_FIELD_RE.match(path)
-    if not m or m.group(3) not in _VOLUME_KEYS:
+    if not m or m.group(3) not in (_VOLUME_KEYS | _PERIOD_KEYS):
         return None
+    is_period = m.group(3) in _PERIOD_KEYS
     items_key, idx = m.group(1), int(m.group(2))
     items = extracted.get(items_key)
     if not isinstance(items, list) or not (0 <= idx < len(items)):
@@ -187,7 +223,10 @@ def _locate_table_item_quantity(
     if not isinstance(item, dict):
         return None
     target = parse_id_number(value)
-    if target is None:
+    val_c = canon(str(value or ""))
+    if not is_period and target is None:
+        return None
+    if is_period and not val_c and target is None:
         return None
     item_desc = (
         item.get("Deskripsi Item/Barang/Pekerjaan")
@@ -206,14 +245,30 @@ def _locate_table_item_quantity(
                 continue
             for table in extract_tables_from_markdown(block.text):
                 cols = detect_item_columns(table["headers"])
-                qty_col = cols["qty"]
-                if not qty_col:
+                target_col = cols["period"] if is_period else cols["qty"]
+                if not target_col:
                     continue
                 desc_col = cols["desc"]
                 for row in table["rows"]:
-                    row_qty = baca_volume(row.get(qty_col))
-                    if row_qty is None or abs(row_qty - target) >= 0.01:
+                    cell = str(row.get(target_col) or "").strip()
+                    if not cell:
                         continue
+                    if is_period:
+                        cell_c = canon(cell)
+                        cell_num = baca_volume(cell)
+                        cocok = (
+                            val_c and (val_c == cell_c or val_c in cell_c or cell_c in val_c)
+                        ) or (
+                            target is not None
+                            and cell_num is not None
+                            and abs(cell_num - target) < 0.01
+                        )
+                        if not cocok:
+                            continue
+                    else:
+                        row_qty = baca_volume(cell)
+                        if row_qty is None or abs(row_qty - target) >= 0.01:
+                            continue
                     row_desc_c = canon(str(row.get(desc_col) or ""))
                     if not row_desc_c:
                         continue
@@ -232,9 +287,14 @@ def _locate_table_item_quantity(
                         for k, v in row.items()
                         if not k.startswith("_") and str(v).strip()
                     )
+                    match_type = (
+                        "number_match"
+                        if (not is_period or is_numeric_query(str(value)))
+                        else "phrase_containment"
+                    )
                     return EvidenceMatch(
                         round(0.90 * ocr_factor, 3),
-                        "number_match",
+                        match_type,
                         block.page,
                         block.bbox,
                         row_text,
@@ -315,7 +375,7 @@ def build_field_evidence(
                 source_document=ir.file_name,
                 page=match.page if match else None,
                 bbox=_to_bounding_box(match.bbox) if match and match.bbox else None,
-                evidence_text=match.text[:300] if match else None,
+                evidence_text=_potong_sekitar(match.text, value, 300) if match else None,
                 block_ids=match.block_ids if match else [],
                 match_type=match.match_type if match else None,
                 evidence_score=evidence_score,

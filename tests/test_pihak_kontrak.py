@@ -698,3 +698,88 @@ def test_penjaga_salinan_contoh_terpasang_di_ketiga_jenis_dokumen():
         )
     )
     assert sumber.count("buang_salinan_contoh(") == 3
+
+
+def test_kelengkapan_pasal_meterai_dokumen_pendukung_permil_dan_daftar_nomor():
+    from app.extractors.reconcile import (
+        lengkapi_bea_meterai,
+        lengkapi_daftar_pasal_kontrak,
+        normalisasi_permil_penalti,
+        rapikan_dokumen_pendukung,
+    )
+
+    kontrak = ContractExtractionSchema.model_validate(
+        {
+            "Pihak Pertama": {"Nama Perusahaan": "PT PEMBERI CONTOH"},
+            "Pihak Kedua": {"Nama Perusahaan": "PT PELAKSANA CONTOH"},
+            "Daftar Nomor Kontrak": [
+                "01/HK/CONTOH/2026",
+                "K. TEL.010222/HK.810/T1R-0D000000/2025",
+            ],
+            "Persentase Sanksi/Penalti": "1% (satu permil) per hari, maks 5%",
+            "Dokumen Pendukung": [
+                {
+                    "Nama Dokumen": (
+                        "Surat TELKOM Nomor : TEL.1421C/LG.210/T1R-0D000000/2024 perihal Penetapan"
+                    ),
+                    "Nomor Dokumen": None,
+                },
+                {
+                    "Nama Dokumen": "Berita Acara Rapat tanggal 27 Desember 2024",
+                    "Nomor Dokumen": "27 Desember 2024",
+                },
+            ],
+        }
+    )
+    assert kontrak.daftar_nomor_kontrak[1] == "K.TEL.010222/HK.810/T1R-0D000000/2025"
+
+    normalisasi_permil_penalti(kontrak)
+    assert kontrak.persentase_penalti == "1‰ (satu permil) per hari, maks 5%"
+
+    rapikan_dokumen_pendukung(kontrak)
+    assert kontrak.dokumen_pendukung[0].nomor_dokumen == "TEL.1421C/LG.210/T1R-0D000000/2024"
+    assert kontrak.dokumen_pendukung[1].nomor_dokumen is None
+
+    md_pasal = "\n".join(f"## Pasal {i} JUDUL PASAL {i}" for i in range(1, 24))
+    md = md_pasal + "\n\nMETERAI\nTEMPEL\nA7F4EAMX368070275\n"
+    lengkapi_daftar_pasal_kontrak(kontrak, md)
+    assert len(kontrak.daftar_pasal_kontrak) == 23
+    assert kontrak.daftar_pasal_kontrak[22].nomor_pasal == "23"
+
+    lengkapi_bea_meterai(kontrak, md)
+    assert kontrak.informasi_bea_meterai == "A7F4EAMX368070275"
+
+
+def test_enrich_item_columns_menolak_spesifikasi_dan_keterangan_redundan(monkeypatch):
+    from app.schemas.contract import ItemBarangPekerjaan
+
+    item = ItemBarangPekerjaan.model_validate(
+        {
+            "Deskripsi Item/Barang/Pekerjaan": "Fortigate 200F",
+            "volume": 1.0,
+            "unit": "Paket",
+            "Harga Satuan": 1000.0,
+            "Jumlah Harga": 1000.0,
+        }
+    )
+    ex = OllamaExtractor()
+    ex._doc_text = "tabel item"
+    ex._system_prompt = "sys"
+    monkeypatch.setattr(
+        ex,
+        "_ask_json",
+        lambda *_a, **_k: {
+            "rows": [
+                {
+                    "no": 1,
+                    "Spesifikasi": "Paket",
+                    "Periode/Durasi": "12",
+                    "Keterangan": "Fortigate 200F",
+                }
+            ]
+        },
+    )
+    ex._enrich_item_columns([item], "deskripsi")
+    assert item.spesifikasi is None
+    assert item.keterangan is None
+    assert item.periode == "12"

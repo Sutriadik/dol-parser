@@ -58,7 +58,10 @@ from app.extractors.reconcile import (  # noqa: F401
     find_terbilang_in_text,
     koreksi_subtotal_salah_kolom,
     koreksi_tanggal_dokumen_ejaan,
+    lengkapi_bea_meterai,
+    lengkapi_daftar_pasal_kontrak,
     lengkapi_keterangan_ppn,
+    normalisasi_permil_penalti,
     perusahaan_sama,
     prefer_confirmed_amount,
     rapikan_dokumen_pendukung,
@@ -92,6 +95,7 @@ DETERMINISTIC_FIELDS = (
     "Daftar Penawaran Harga",
     "Daftar Barang/Pekerjaan Diserahkan",
     "Daftar Tabel Terstruktur",
+    "Daftar Pasal Kontrak",
     # Dari kalimat pembuka SPH (_lengkapi_rujukan_permintaan). Dibuang juga supaya masukan
     # pass-1 tetap sama persis dengan sebelum field ini ada.
     "Nomor Surat Permintaan Dirujuk",
@@ -747,9 +751,20 @@ class OllamaExtractor:
                 continue
             for attr, alias in alias_of.items():
                 value = row.get(alias)
-                if not is_empty(value) and getattr(items[idx], attr, None) in (None, ""):
-                    setattr(items[idx], attr, value)
-                    filled += 1
+                if is_empty(value) or getattr(items[idx], attr, None) not in (None, ""):
+                    continue
+                nilai_s = str(value).strip()
+                nilai_lower = nilai_s.lower()
+                desc_lower = str(getattr(items[idx], desc_attr, None) or "").strip().lower()
+                if attr == "spesifikasi":
+                    unit_lower = str(getattr(items[idx], "unit", None) or "").strip().lower()
+                    if nilai_lower in (desc_lower, unit_lower):
+                        continue
+                elif attr == "keterangan":
+                    if nilai_lower == desc_lower or SUMMARY_ROW.search(nilai_s):
+                        continue
+                setattr(items[idx], attr, value)
+                filled += 1
         if filled:
             logger.info(
                 f"{filled} kolom opsional item dilengkapi LLM ({', '.join(alias_of.values())})"
@@ -832,6 +847,9 @@ class OllamaExtractor:
             extracted, markdown_text, (extracted.total_harga_pekerjaan, extracted.sub_total)
         )
         lengkapi_keterangan_ppn(extracted, markdown_text, "persentase_ppn")
+        normalisasi_permil_penalti(extracted)
+        lengkapi_daftar_pasal_kontrak(extracted, markdown_text)
+        lengkapi_bea_meterai(extracted, markdown_text)
         rapikan_dokumen_pendukung(extracted)
         saring_syarat_lampiran_bast(extracted)
         self._lengkapi_syarat_serah_terima(extracted)

@@ -785,3 +785,48 @@ def test_canon_pisahkan_kata_menempel_ocr_tetap_jaga_nama_produk():
     )
     assert jenis == "phrase_containment" and skor >= 0.80
     assert canon("FortiGate dan PowerPoint") == "fortigate dan powerpoint"
+
+
+def test_grounding_periode_item_dan_potong_sekitar_blok_panjang():
+    from app.evidence.locator import _potong_sekitar, build_field_evidence
+    from app.schemas.evidence import FieldStatus
+
+    tabel = (
+        "| Uraian | Satuan | Periode | Harga Total |\n"
+        "|---|---|---|---|\n"
+        "| Penyediaan Router Contoh | Paket | 12 | 24.000.000 |"
+    )
+    blok_pihak = (
+        "I. PT PERTAMA CONTOH INDONESIA, NPWP 01.000.000.1-000.000 berkantor di Jalan Awal "
+        + ("Keterangan panjang sekali tentang akta pendirian perusahaan pihak pertama. " * 4)
+        + "II. PT KEDUA TEKNOVASI CONTOH, NPWP 02.111.222.3-444.000 "
+        "beralamat di Jalan Tujuan No. 99 Bandung."
+    )
+    ir = _ir_sederhana([tabel, blok_pihak])
+    bukti = {
+        e.field: e
+        for e in build_field_evidence(
+            {
+                "Pihak Kedua": {
+                    "Nama Perusahaan": "PT KEDUA TEKNOVASI CONTOH",
+                    "Alamat": "Jalan Tujuan No. 99 Bandung",
+                },
+                "List Item/Barang": [
+                    {
+                        "Deskripsi Item/Barang/Pekerjaan": "Penyediaan Router Contoh",
+                        "Periode/Durasi": "12",
+                    }
+                ],
+            },
+            ir,
+        )
+    }
+    ev_periode = bukti["List Item/Barang[0].Periode/Durasi"]
+    assert ev_periode.status == FieldStatus.AUTO_VERIFIED
+    assert "Penyediaan Router Contoh" in ev_periode.evidence_text
+
+    ev_alamat = bukti["Pihak Kedua.Alamat"]
+    assert "Jalan Tujuan No. 99 Bandung" in ev_alamat.evidence_text
+    assert len(ev_alamat.evidence_text) <= 306
+    potongan = _potong_sekitar(blok_pihak, "Jalan Tujuan No. 99 Bandung")
+    assert "Jalan Tujuan No. 99 Bandung" in potongan

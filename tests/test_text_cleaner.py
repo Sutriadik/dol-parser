@@ -340,6 +340,15 @@ class TestPulihkanNamaPenandatangan:
         hasil = pulihkan_nama_penandatangan(teks)
         assert "Siti Rahmawati\nDirektur" in hasil
 
+    def test_normalisasi_simbol_permil_tanpa_mengubah_persen_biasa(self):
+        from app.parsers.text_cleaner import fix_number_formatting
+
+        teks = "Denda 1%e (satu permil) per hari dengan batas maksimum 5% dari harga."
+        hasil = fix_number_formatting(teks)
+        assert "1‰ (satu permil)" in hasil
+        assert "5% dari harga" in hasil
+        assert "0,5‰ permil" in fix_number_formatting("Denda 0,5% permil per hari.")
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

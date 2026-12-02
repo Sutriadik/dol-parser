@@ -18,6 +18,7 @@ from app.extractors.deterministic.dates import (
     format_id_date,
     parse_id_date,
 )
+from app.extractors.deterministic.identifiers import normalize_document_number
 from app.extractors.deterministic.numbers import (
     TARIF_PPN_UMUM,
     amounts_equal,
@@ -33,7 +34,7 @@ from app.parsers.table_extractor import (
 )
 from app.parsers.text_cleaner import cari_nama_serupa, kumpulkan_nama_bersih
 from app.schemas.bast import BASTItemDetail
-from app.schemas.contract import KlausulSerahTerimaDetail
+from app.schemas.contract import KlausulSerahTerimaDetail, PasalKontrakDetail
 from app.schemas.sph import SPHExtractionSchema
 
 SUMMARY_ROW = re.compile(
@@ -393,6 +394,77 @@ def koreksi_tanggal_dokumen_ejaan(
 
 
 _HANYA_TANGGAL = re.compile(r"\d{1,2}\s+[A-Za-z]+\s+\d{4}")
+_NOMOR_SURAT_PENDUKUNG = re.compile(
+    r"\bnomor\s*(?::\s*)?((?=[A-Za-z0-9./\-]*\d)[A-Za-z0-9][A-Za-z0-9./\-]{3,}"
+    r"(?:\s+(?=[A-Za-z0-9./\-]*\d)[A-Za-z0-9./\-]{3,})?)",
+    re.IGNORECASE,
+)
+_HEADING_PASAL = re.compile(
+    r"^\s*#{1,6}\s*(?:[*_]{1,2}\s*)?pasal\s+(\d+)\b\s*[:.\-–]?\s*(.+?)\s*(?:[*_]{1,2})?$",
+    re.IGNORECASE,
+)
+_METERAI_PENANDA = re.compile(r"\b(?:m?eterai|t?empel)\b", re.IGNORECASE)
+_KODE_METERAI = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z]{3})[A-Z0-9]{12,20}\b")
+
+
+def normalisasi_permil_penalti(ext: BaseModel) -> None:
+    """Perbaiki salah baca OCR simbol permil (%e atau % sebelum kata permil -> ‰)."""
+    teks = getattr(ext, "persentase_penalti", None)
+    if not isinstance(teks, str) or not teks.strip():
+        return
+    baru = re.sub(r"\b(\d+(?:[.,]\d+)?)\s*%[eo°]\b", r"\1‰", teks)
+    baru = re.sub(
+        r"\b(\d+(?:[.,]\d+)?)\s*%(?=\s*\([^)]*permil[^)]*\)|\s*permil\b)",
+        r"\1‰",
+        baru,
+        flags=re.IGNORECASE,
+    )
+    if baru != teks:
+        logger.info(f"Simbol permil pada Persentase Sanksi/Penalti diperbaiki: {teks} -> {baru}")
+        ext.persentase_penalti = baru
+
+
+def lengkapi_daftar_pasal_kontrak(ext: BaseModel, markdown_text: str) -> None:
+    """
+    Ambil seluruh daftar nomor & judul pasal secara deterministik dari heading markdown
+    agar kontrak tebal (> 12 pasal) tidak terpotong di keluaran LLM.
+    """
+    if not markdown_text:
+        return
+    ditemukan: list[PasalKontrakDetail] = []
+    lihat: set[str] = set()
+    for baris in markdown_text.splitlines():
+        m = _HEADING_PASAL.match(baris)
+        if not m:
+            continue
+        nomor = m.group(1).strip()
+        judul = re.sub(r"\s+", " ", m.group(2)).strip(" .:-*_")
+        if not judul or nomor in lihat:
+            continue
+        lihat.add(nomor)
+        ditemukan.append(PasalKontrakDetail(nomor_pasal=nomor, judul_pasal=judul))
+    sekarang = getattr(ext, "daftar_pasal_kontrak", None) or []
+    if len(ditemukan) > len(sekarang):
+        logger.info(
+            f"Daftar Pasal Kontrak dilengkapi dari markdown ({len(sekarang)} -> {len(ditemukan)})"
+        )
+        ext.daftar_pasal_kontrak = ditemukan
+
+
+def lengkapi_bea_meterai(ext: BaseModel, markdown_text: str) -> None:
+    """Isi `informasi_bea_meterai` yang kosong dari kode meterai resmi di dekat kata METERAI."""
+    if getattr(ext, "informasi_bea_meterai", None) or not markdown_text:
+        return
+    kode_unik: list[str] = []
+    for m in _METERAI_PENANDA.finditer(markdown_text):
+        jendela = markdown_text[m.end() : m.end() + 100]
+        for km in _KODE_METERAI.finditer(jendela):
+            kode = km.group(0)
+            if kode not in kode_unik:
+                kode_unik.append(kode)
+    if kode_unik:
+        ext.informasi_bea_meterai = ", ".join(kode_unik)
+        logger.info(f"Informasi Bea Meterai dilengkapi dari teks: {ext.informasi_bea_meterai}")
 
 
 def _lipat(teks: str | None) -> str:
@@ -401,8 +473,9 @@ def _lipat(teks: str | None) -> str:
 
 def rapikan_dokumen_pendukung(ext: BaseModel) -> None:
     """
-    Dokumen Pendukung kontrak: buang tanggal yang tersalin ke Nomor Dokumen, lalu isi Tanggal
-    Negosiasi yang kosong dari Berita Acara Negosiasi yang tercantum di sana.
+    Dokumen Pendukung kontrak: buang tanggal yang tersalin ke Nomor Dokumen, ekstrak Nomor
+    Dokumen yang masih menempel di Nama Dokumen, lalu isi Tanggal Negosiasi yang kosong
+    dari Berita Acara Negosiasi yang tercantum di sana.
 
     Kasus nyata: konsiderans "Berita Acara Klarifikasi dan Negosiasi Harga <pekerjaan> tanggal
     24 Januari 2025". Nama pekerjaan memisahkan "Negosiasi" dari "tanggal", jadi petunjuk
@@ -428,6 +501,15 @@ def rapikan_dokumen_pendukung(ext: BaseModel) -> None:
         nomor = (dok.nomor_dokumen or "").strip()
         if _HANYA_TANGGAL.fullmatch(nomor) and find_dates(nomor):
             dok.nomor_dokumen = None
+            nomor = ""
+        if not nomor and dok.nama_dokumen:
+            m_no = _NOMOR_SURAT_PENDUKUNG.search(dok.nama_dokumen)
+            if m_no:
+                kandidat = normalize_document_number(m_no.group(1).strip(" .,;"))
+                if kandidat:
+                    dok.nomor_dokumen = kandidat
+        elif nomor:
+            dok.nomor_dokumen = normalize_document_number(nomor)
     if ext.tanggal_negosiasi:
         return
     for dok in pendukung:
