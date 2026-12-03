@@ -12,7 +12,7 @@ baris induknya masuk. Jadi modul ini:
 
 Aturan yang dijaga di sini, bukan di pemanggil:
 
-- **Hanya tabel yang berlaku.** Tabel `ditunda` (BAST, evidence) dan tabel khusus PostgreSQL
+- **Hanya tabel yang berlaku.** Tabel `ditunda` (BAST) dan tabel khusus PostgreSQL
   (`extraction_run`) dilewati -- dan DILAPORKAN, tidak diam-diam.
 - **Dokumen yang sudah mulai diperiksa PM tidak ditimpa.** Bila dokumen itu sudah punya baris
   di Keputusan PM (`field_review`), pengiriman ditolak kecuali `allow_reviewed=True` atas

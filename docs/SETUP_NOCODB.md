@@ -1,7 +1,7 @@
 # Menyiapkan NocoDB & mengirim hasil parser
 
 Satu pertanyaan: **apa yang harus disiapkan supaya hasil parser masuk NocoDB dan bisa
-dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.11.2`; untuk PostgreSQL lihat `SETUP_POSTGRES.md`);
+dikonfirmasi PM?** Skema berasal dari repo `dol-schema` (versi `companion-2026.11.3`; untuk PostgreSQL lihat `SETUP_POSTGRES.md`);
 jangan membuat tabel dengan tangan.
 
 Semua perintah dijalankan dari folder `dol-parser/`, setelah memuat `.env`:
@@ -51,7 +51,7 @@ NOCODB_API_TOKEN=<token>
 
 ```bash
 make buat-base                     # atau: make buat-base JUDUL="DOL Schema uji"
-# -> base "DOL Schema 2026.11.2" + 19 tabel + relasi Link, lalu mencetak:
+# -> base "DOL Schema 2026.11.3" + 19 tabel + relasi Link, lalu mencetak:
 #    NOCODB_BASE_ID=...
 #    NOCODB_TABLE_IDS=document:...,contract:...,...,field_review:...
 ```

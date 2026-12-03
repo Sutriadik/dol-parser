@@ -37,8 +37,9 @@ ollama>=0.6.0
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
+httpx>=0.27.0
 
 # Dihapus karena tidak di-import di kode mana pun:
 # - pydantic-ai     (menarik google-genai, openai, logfire, dll.)
 # - pdfplumber      (PyMuPDF sudah dipakai untuk teks native & profiling)
-# - requests, httpx (httpx tetap terpasang sebagai dependency ollama)
+# - requests        (semua panggilan HTTP kini memakai httpx)

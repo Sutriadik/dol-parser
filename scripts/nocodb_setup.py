@@ -2,12 +2,12 @@
 """
 Open ADE — penyiapan & uji sambungan NocoDB untuk skema dol-schema.
 
-    python scripts/nocodb_setup.py --create-base ["DOL Schema 2026.10.5"]
+    python scripts/nocodb_setup.py --create-base ["DOL Schema 2026.11.3"]
         Buat base berisi tabel dol-schema yang BERLAKU (judul Indonesia) dengan kolom FK
         sebagai relasi Link, lalu cetak NOCODB_TABLE_IDS-nya. Aman diulang; base lain
         tidak disentuh.
 
-    python scripts/nocodb_setup.py --create-views ["DOL Schema 2026.10.5"]
+    python scripts/nocodb_setup.py --create-views ["DOL Schema 2026.11.3"]
         Buat tampilan siap pakai untuk PM di base itu (antrean verifikasi, harga, dokumen
         masuk, rincian per baris). Aman diulang: tampilan yang sudah ada tidak diubah.
 

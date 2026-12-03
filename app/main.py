@@ -97,7 +97,7 @@ app = FastAPI(
     lifespan=lifespan,
     title="Open ADE - Document Parser & Extractor",
     description="Evidence-grounded Document AI & Extraction untuk Kontrak/SPK, SPH, dan BAST "
-    "(Docling, PaddleOCR, Ollama Qwen 2.5)",
+    "(Docling, RapidOCR, Ollama Qwen 2.5)",
     version="1.1.0",
     openapi_tags=tags_metadata,
 )
@@ -259,7 +259,7 @@ def read_root():
         "service": "Open ADE Document AI Service",
         "version": "1.1.0",
         "model": config.OLLAMA_MODEL,
-        "engine": "Docling + PaddleOCR + Ollama",
+        "engine": "Docling + RapidOCR + Ollama",
         "docs_url": "/docs",
     }
 

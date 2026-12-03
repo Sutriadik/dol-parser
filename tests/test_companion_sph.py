@@ -68,6 +68,7 @@ def test_header_sph_terpetakan():
     sph = p["sph"][0]
     assert sph["sph_number"] == "SPH/CONTOH/2026/010"
     assert sph["sph_date"] == "2026-01-12"
+    assert sph["revision_no"] == 1
     assert sph["total_price"] == 111000000
     assert sph["subtotal_value"] == 100000000
     assert sph["vat_percentage"] == "11%"
@@ -192,5 +193,6 @@ def test_sph_terbitan_but_ditandai_keluar_ke_pelanggan():
 
     assert arah_sph("PT. BHAKTI UNGGUL TEKNOVASI") == "keluar_ke_pelanggan"
     assert arah_sph("PT Bhakti Unggul Teknovasi") == "keluar_ke_pelanggan"
+    assert arah_sph("PT BUT") == "keluar_ke_pelanggan"
     assert arah_sph("PT Vendor Contoh Abadi") == "masuk_dari_vendor"
     assert arah_sph(None) is None and arah_sph("") is None

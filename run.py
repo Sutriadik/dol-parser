@@ -79,9 +79,6 @@ def main() -> None:
     print(f"Markdown    : {result['files']['markdown']}")
     print(f"Parse JSON  : {result['files']['parse_json']}")
     print(f"Extract JSON: {result['files']['extract_json']}")
-    nocodb = result["files"].get("nocodb_json")
-    if nocodb:
-        print(f"NocoDB JSON : {nocodb}")
     print("=" * 58 + "\n")
 
 
