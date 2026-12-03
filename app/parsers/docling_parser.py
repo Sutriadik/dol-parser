@@ -295,6 +295,12 @@ class DoclingParser:
         # dipakai ulang untuk engine B.
         self._converters: dict[tuple, object] = {}
 
+    def release_memory(self) -> int:
+        """Lepas converter Docling/OCR yang ter-cache agar RAM siap untuk fase LLM."""
+        count = len(self._converters)
+        self._converters.clear()
+        return count
+
     def _get_converter(self, do_ocr: bool, ocr_engine: str | None = None):
         cache_key = (do_ocr, (ocr_engine or config.OCR_ENGINE or "auto").strip().lower())
         if cache_key not in self._converters:

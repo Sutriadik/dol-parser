@@ -151,6 +151,18 @@ class PaddleOCRParser:
                 cls._layout_parser = False  # False = tried and failed
         return cls._layout_parser if cls._layout_parser is not False else None
 
+    @classmethod
+    def release_memory(cls) -> int:
+        """Lepas model PaddleOCR/PP-Structure yang ter-cache agar RAM siap untuk fase LLM."""
+        released = 0
+        if cls._ocr_engine is not None:
+            cls._ocr_engine = None
+            released += 1
+        if cls._layout_parser not in (None, False):
+            cls._layout_parser = None
+            released += 1
+        return released
+
     def _classify_element_type(self, text_content: str) -> str:
         """Deteksi tipe elemen layout berdasarkan konten teks."""
         text_upper = text_content.upper().strip()

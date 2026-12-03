@@ -41,6 +41,9 @@ class AppConfig(BaseModel):
 
     # Parser settings
     PARSER_NUM_THREADS: int = _env_int("PARSER_NUM_THREADS", max(1, (os.cpu_count() or 4) - 2))
+    # Bebaskan bobot converter Docling/Paddle & cache PyTorch setelah parsing selesai,
+    # sebelum Ollama berjalan, agar tidak rebutan unified memory / RAM pada mesin 16 GB.
+    RELEASE_PARSER_MEMORY_BEFORE_LLM: bool = _env_bool("RELEASE_PARSER_MEMORY_BEFORE_LLM", True)
     # Pemilihan mesin OCR: rapidocr | mac | tesseract | paddle | auto (atau engine.parse(pdf,
     # ocr=...)). Default rapidocr supaya akurasi yang diukur di laptop sama dengan server
     # Linux/Windows; Apple Vision (mac) lebih cepat tapi hanya ada di macOS. "paddle" memakai

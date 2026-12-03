@@ -7,8 +7,10 @@ Setiap run menyimpan provenance (versi parser/schema/prompt/rule/model, jumlah L
 durasi per tahap) supaya perubahan akurasi bisa ditelusuri sumbernya (Plan §26–27).
 """
 
+import gc
 import json
 import re
+import sys
 import tempfile
 import time
 import uuid
@@ -98,6 +100,26 @@ class OpenADEEngine:
 
             self._refiner = MarkdownRefiner()
         return self._refiner
+
+    def release_parser_memory(self) -> int:
+        """Bebaskan cache model parser & memori PyTorch sebelum tahap ekstraksi LLM."""
+        released = 0
+        for parser in (self._docling, self._paddle):
+            if parser is not None and hasattr(parser, "release_memory"):
+                released += parser.release_memory() or 0
+        gc.collect()
+        torch = sys.modules.get("torch")
+        if torch is not None:
+            try:
+                if hasattr(torch, "mps") and torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception as e:
+                logger.debug(f"Gagal mengosongkan cache PyTorch: {e}")
+        if released > 0:
+            logger.info(f"Memori parser dibebaskan sebelum ekstraksi LLM ({released} model)")
+        return released
 
     # stage 1: parse
     def profile(self, pdf_path: str, max_pages: int = None) -> DocumentProfile | None:
@@ -368,6 +390,9 @@ class OpenADEEngine:
                 f"Halaman {duplicate_pages[0]}-{duplicate_pages[-1]} adalah salinan "
                 f"ganda; hanya salinan pertama yang diekstrak."
             )
+
+        if config.RELEASE_PARSER_MEMORY_BEFORE_LLM:
+            self.release_parser_memory()
 
         t = time.time()
         extracted, detected_type = self.extract(extraction_md, doc_type=doc_type)
