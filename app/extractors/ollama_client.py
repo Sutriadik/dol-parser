@@ -713,7 +713,13 @@ class OllamaExtractor:
 
     OPTIONAL_ITEM_ATTRS = ("spesifikasi", "brand_merek", "nomor_part", "periode", "keterangan")
 
-    def _enrich_item_columns(self, items: list[BaseModel], desc_attr: str) -> None:
+    def _enrich_item_columns(
+        self,
+        items: list[BaseModel],
+        desc_attr: str,
+        *,
+        allowed_attrs: tuple[str, ...] | None = None,
+    ) -> None:
         """
         Baris & angka sudah deterministik dari tabel parser. Kolom deskriptif (spesifikasi,
         merek, part number) sering tersebar di paragraf lain, jadi kolom itu (dan HANYA kolom
@@ -721,7 +727,8 @@ class OllamaExtractor:
         """
         if not items or not self._doc_text:
             return
-        attrs = [a for a in self.OPTIONAL_ITEM_ATTRS if hasattr(items[0], a)]
+        pool = allowed_attrs if allowed_attrs is not None else self.OPTIONAL_ITEM_ATTRS
+        attrs = [a for a in pool if hasattr(items[0], a)]
         missing = [a for a in attrs if all(getattr(i, a, None) in (None, "") for i in items)]
         if not missing:
             return
@@ -729,7 +736,7 @@ class OllamaExtractor:
         listing = "\n".join(
             f"{n}. {(getattr(i, desc_attr) or '').strip()}" for n, i in enumerate(items, 1)
         )
-        alias_of = {a: items[0].model_fields[a].alias or a for a in missing}
+        alias_of = {a: type(items[0]).model_fields[a].alias or a for a in missing}
         task = (
             "Baris tabel di bawah ini sudah benar dan TIDAK boleh diubah. Tugasmu hanya melengkapi "
             f"kolom {', '.join(alias_of.values())} untuk tiap baris, berdasarkan dokumen di atas.\n\n"
@@ -814,7 +821,10 @@ class OllamaExtractor:
                 ("Deskripsi", "Volume", "Harga Satuan", "Jumlah Harga"),
             )
         extracted.items = clean_and_number_items(extracted.items, "deskripsi", "nomor_item")
-        self._enrich_item_columns(extracted.items, "deskripsi")
+        # Kolom spesifikasi/keterangan yang memang ada di tabel BoQ kontrak sudah dibaca
+        # deterministik oleh table_extractor; LLM opsional cukup mengisi periode bila kosong.
+        # Untuk SPH, seluruh kolom opsional (termasuk merek & part number) tetap aktif.
+        self._enrich_item_columns(extracted.items, "deskripsi", allowed_attrs=("periode",))
         koreksi_subtotal_salah_kolom(
             extracted, "sub_total", extracted.items, "jumlah_harga", markdown_text
         )

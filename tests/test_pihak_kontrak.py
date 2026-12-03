@@ -783,3 +783,72 @@ def test_enrich_item_columns_menolak_spesifikasi_dan_keterangan_redundan(monkeyp
     assert item.spesifikasi is None
     assert item.keterangan is None
     assert item.periode == "12"
+
+
+def test_enrich_item_columns_melewati_llm_jika_allowed_attrs_sudah_terisi(monkeypatch):
+    from app.schemas.contract import ItemBarangPekerjaan
+
+    item = ItemBarangPekerjaan.model_validate(
+        {
+            "Deskripsi Item/Barang/Pekerjaan": "Fortigate 200F",
+            "volume": 1.0,
+            "unit": "Paket",
+            "Periode/Durasi": "12",
+            "Harga Satuan": 1000.0,
+            "Jumlah Harga": 1000.0,
+        }
+    )
+    ex = OllamaExtractor()
+    ex._doc_text = "tabel item"
+    ex._system_prompt = "sys"
+    dipanggil = False
+
+    def _gagal(*_a, **_k):
+        nonlocal dipanggil
+        dipanggil = True
+        return {}
+
+    monkeypatch.setattr(ex, "_ask_json", _gagal)
+    ex._enrich_item_columns([item], "deskripsi", allowed_attrs=("periode",))
+    assert not dipanggil
+    assert item.spesifikasi is None
+    assert item.keterangan is None
+
+
+def test_enrich_item_columns_hanya_minta_atribut_dalam_allowed_attrs(monkeypatch):
+    from app.schemas.contract import ItemBarangPekerjaan
+
+    item = ItemBarangPekerjaan.model_validate(
+        {
+            "Deskripsi Item/Barang/Pekerjaan": "Pelatihan IT",
+            "volume": 1.0,
+            "unit": "Paket",
+            "Periode/Durasi": "12",
+            "Harga Satuan": 1000.0,
+            "Jumlah Harga": 1000.0,
+        }
+    )
+    ex = OllamaExtractor()
+    ex._doc_text = "tabel item"
+    ex._system_prompt = "sys"
+    tasks = []
+
+    def _mock_ask(_sys, _doc, task):
+        tasks.append(task)
+        return {
+            "rows": [
+                {
+                    "no": 1,
+                    "Spesifikasi": "Sertifikasi BNSP",
+                    "Keterangan": "seharusnya diabaikan",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(ex, "_ask_json", _mock_ask)
+    ex._enrich_item_columns([item], "deskripsi", allowed_attrs=("periode", "spesifikasi"))
+    assert len(tasks) == 1
+    assert "Spesifikasi" in tasks[0]
+    assert "Keterangan" not in tasks[0]
+    assert item.spesifikasi == "Sertifikasi BNSP"
+    assert item.keterangan is None
