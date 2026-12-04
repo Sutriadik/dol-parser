@@ -86,7 +86,7 @@ jobs:
           python -m pip install --upgrade pip
           # Hanya yang dibutuhkan tes. Mesin OCR sengaja dilewati (lihat catatan di atas).
           # opencv: image_enhancer (pelurusan & penajaman) di-import langsung oleh tesnya.
-          pip install pytest httpx fastapi 'uvicorn[standard]' python-multipart \
+          pip install pytest jsonschema httpx fastapi 'uvicorn[standard]' python-multipart \
                       'pydantic>=2.9' pymupdf pillow numpy ollama opencv-python-headless
           # -e seperti `make pasang`: --check mencari generated/ di sebelah paketnya, dan
           # instalasi biasa menyalin paket ke site-packages tanpa folder itu.

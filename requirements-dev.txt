@@ -14,3 +14,5 @@ ruff>=0.6
 # disebut eksplisit di sini supaya tes tidak diam-diam bergantung pada paket
 # yang kebetulan terbawa.
 httpx>=0.27
+# Validasi JSON Schema untuk tes kontrak payload dol-schema (test_api_companion_payload.py).
+jsonschema>=4.0

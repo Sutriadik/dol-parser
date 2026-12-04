@@ -44,6 +44,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.6.0",
+    "jsonschema>=4.0",
 ]
 paddle = [
     "paddleocr>=2.7.0,<3.0",
