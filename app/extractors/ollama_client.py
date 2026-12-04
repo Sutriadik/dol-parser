@@ -767,9 +767,10 @@ class OllamaExtractor:
                     unit_lower = str(getattr(items[idx], "unit", None) or "").strip().lower()
                     if nilai_lower in (desc_lower, unit_lower):
                         continue
-                elif attr == "keterangan":
-                    if nilai_lower == desc_lower or SUMMARY_ROW.search(nilai_s):
-                        continue
+                elif attr == "keterangan" and (
+                    nilai_lower == desc_lower or SUMMARY_ROW.search(nilai_s)
+                ):
+                    continue
                 setattr(items[idx], attr, value)
                 filled += 1
         if filled:
