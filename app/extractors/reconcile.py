@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.config import config
 from app.evidence.matcher import canon
 from app.extractors.deterministic.dates import (
     find_dates,
@@ -314,6 +315,39 @@ def drop_unwritten_sph_totals(ext: "SPHExtractionSchema", markdown_text: str) ->
             "untuk diisi PM, tidak dihitung ulang."
         )
         setattr(ext, attr, None)
+
+
+_PENERIMA_BUT_RE = re.compile(
+    r"(?:tagihan\s+kepada|kepada\s*[;:]?\s*(?:yth)?|quote\s*to(?:\s+address)?|"
+    r"bill\s*to|ship\s*to|company\s+name|\bto\b)\s*[:;\-]?\s*"
+    r"(?:[^\n]*\n){0,2}[^\n]{0,100}(?:bhakti\s+ung+ul|\bbut\b)",
+    re.I,
+)
+
+
+def koreksi_vendor_sph_bukan_klien(ext: "SPHExtractionSchema", markdown_text: str) -> None:
+    """
+    Cegah PT BUT (penerima surat) terisi sebagai Nama Vendor saat nama vendor hanya ada
+    di gambar kop surat yang gagal terbaca. Bila BUT muncul di blok tujuan surat dan Tujuan
+    Surat masih kosong/BUT, pindahkan BUT ke Tujuan Surat dan kosongkan Nama Vendor agar
+    tidak keliru ditandai sebagai SPH terbitan BUT sendiri.
+    """
+    vendor = getattr(ext, "vendor", None)
+    nama = (vendor.nama_vendor if vendor else "") or ""
+    if not nama or not any(re.search(p, nama, re.I) for p in config.OWN_COMPANY_PATTERNS):
+        return
+    if not _PENERIMA_BUT_RE.search(markdown_text[:1500]):
+        return
+    tujuan = (ext.tujuan_surat or "").strip()
+    tujuan_but = bool(tujuan) and any(
+        re.search(p, tujuan, re.I) for p in config.OWN_COMPANY_PATTERNS
+    )
+    if tujuan and not tujuan_but:
+        return
+    if not tujuan:
+        ext.tujuan_surat = nama
+    logger.info(f"Nama Vendor '{nama}' dikosongkan karena BUT tercatat sebagai penerima surat")
+    vendor.nama_vendor = ""
 
 
 _PPN = r"(?:ppn|pajak\s+pertambahan\s+nilai(?:\s*\(\s*ppn\s*\))?)"

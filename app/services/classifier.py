@@ -16,6 +16,9 @@ CLASSIFY_WINDOW_CHARS = 3000
 TITLE_WINDOW_CHARS = 600
 REST_WEIGHT = 0.5  # bobot kata kunci di luar halaman awal (berkas gabungan)
 
+_SPACED_CAPS_RE = re.compile(r"\b(?:[A-Z]\s+){4,}[A-Z]\b")
+
+
 _RULES: dict[str, list[tuple[str, float]]] = {
     "contract": [
         # Varian kontrak pengadaan: SPK, Kontrak/PKS, Nota/Surat Pesanan, dan SPMK (satu keluarga
@@ -43,11 +46,15 @@ _RULES: dict[str, list[tuple[str, float]]] = {
     ],
     "sph": [
         (r"\bSURAT\s+PENAWARAN\s+HARGA\b", 3.0),
+        (r"\bSURAT\s+PENAWARAN\s+PRODUK\b", 3.0),
+        (r"\bPENAWARAN\s+PRODUK\b", 2.5),
         (r"\bSPH\b", 2.0),
         (r"\bPENAWARAN\s+HARGA\b", 2.5),
         (r"\bPRICE\s+QUOTATION\b", 3.0),
+        (r"\bQUOTE\s+(?:REFERENCE|REF|NO\.?|NUMBER|VALID)\b", 2.5),
         (r"\bQUOTATION\b", 2.0),
         (r"\bPENAWARAN\s+BIAYA\b", 2.5),
+        (r"\bVALIDITY\b", 1.0),
     ],
     "bast": [
         (r"\bBERITA\s+ACARA\s+SERAH\s+TERIMA\b", 3.5),
@@ -101,7 +108,7 @@ class DocumentClassifier:
         saja -- satu kemunculan "Penawaran Harga" di posisi 2.983 pernah membuat berkas
         kontrak 9 halaman terklasifikasi sebagai SPH.
         """
-        upper = text.upper()
+        upper = _SPACED_CAPS_RE.sub(lambda m: m.group(0).replace(" ", ""), text.upper())
         window = upper[:CLASSIFY_WINDOW_CHARS]
         title = window[:TITLE_WINDOW_CHARS]
         rest = upper[CLASSIFY_WINDOW_CHARS:]

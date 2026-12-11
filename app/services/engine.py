@@ -25,10 +25,18 @@ from app.document_ir.models import DocumentIR
 from app.evidence.locator import build_field_evidence, verify_identifiers_second_ocr
 from app.extractors.prompts import PROMPT_VERSION
 from app.extractors.reconcile import pasangkan_penandatangan
+from app.ingestion.header_ocr import ekstrak_teks_kop_gambar, release_header_ocr_memory
 from app.ingestion.profiler import DocumentProfile, profile_document, strip_hidden_text
 from app.logger import logger
 from app.schemas.bast import BASTExtractionSchema
-from app.schemas.common import BoundingBox, FieldVisualGrounding, LandingAIParsedResponse
+from app.schemas.common import (
+    BoundingBox,
+    FieldVisualGrounding,
+    Grounding,
+    LandingAIParsedResponse,
+    StructureItem,
+    TextRange,
+)
 from app.schemas.contract import ContractExtractionSchema
 from app.schemas.evidence import FieldEvidence, FieldStatus, ValidationReport
 from app.schemas.sph import SPHExtractionSchema
@@ -49,6 +57,56 @@ MIN_CHARS_PER_PAGE_AFTER_OCR = 50
 CONTRACT_TYPES = {"contract", "spk", "perjanjian"}
 SPH_TYPES = {"sph", "penawaran", "quote"}
 BAST_TYPES = {"bast"}
+
+
+def _sisipkan_teks_kop(parsed: LandingAIParsedResponse, kop_text: str) -> None:
+    """Sisipkan teks kop gambar ke awal markdown & struktur halaman 1 untuk grounding."""
+    prefix = f"{kop_text}\n\n"
+    offset = len(prefix)
+    parsed.markdown = prefix + (parsed.markdown or "")
+    parsed.metadata.output_markdown_chars = len(parsed.markdown)
+
+    for page_item in parsed.structure.children:
+        if page_item.grounding and page_item.grounding.range and page_item.grounding.range.end > 0:
+            page_item.grounding.range.start += offset
+            page_item.grounding.range.end += offset
+        for child in page_item.children or []:
+            if child.grounding and child.grounding.range and child.grounding.range.end > 0:
+                child.grounding.range.start += offset
+                child.grounding.range.end += offset
+
+    kop_item = StructureItem(
+        type="header",
+        id="header-ocr-p1",
+        text=kop_text,
+        grounding=Grounding(
+            page=1,
+            range=TextRange(start=0, end=len(kop_text)),
+            box=BoundingBox(xmin=0.0, ymin=0.0, xmax=1.0, ymax=0.28),
+            confidence=0.90,
+        ),
+        confidence=0.90,
+    )
+    pages = parsed.structure.children
+    if pages:
+        if pages[0].children is None:
+            pages[0].children = []
+        pages[0].children.insert(0, kop_item)
+    else:
+        pages.append(
+            StructureItem(
+                type="page",
+                id="page-1",
+                grounding=Grounding(
+                    page=1,
+                    range=TextRange(start=0, end=len(kop_text)),
+                    box=BoundingBox(xmin=0.0, ymin=0.0, xmax=1.0, ymax=1.0),
+                    confidence=0.90,
+                ),
+                children=[kop_item],
+                confidence=0.90,
+            )
+        )
 
 
 class ParsingError(Exception):
@@ -107,6 +165,7 @@ class OpenADEEngine:
         for parser in (self._docling, self._paddle):
             if parser is not None and hasattr(parser, "release_memory"):
                 released += parser.release_memory() or 0
+        released += release_header_ocr_memory()
         gc.collect()
         torch = sys.modules.get("torch")
         if torch is not None:
@@ -204,6 +263,15 @@ class OpenADEEngine:
                     ) from e
         parsed.metadata.teks_tersembunyi = hidden
         parsed.metadata.teks_tersembunyi_dibuang = dibuang
+
+        if not needs_ocr and path.suffix.lower() == ".pdf":
+            kop_lines = ekstrak_teks_kop_gambar(parse_path, parsed.markdown)
+            if kop_lines:
+                _sisipkan_teks_kop(parsed, "\n".join(kop_lines))
+                logger.info(
+                    f"{path.name}: {len(kop_lines)} baris teks kop gambar ditambahkan lewat OCR "
+                    "strip atas"
+                )
 
         # Poles teks markdown (reparasi typo / teks rumpang OCR & format tabel LaTeX-grade)
         if config.ENABLE_LLM_MARKDOWN_REFINER:

@@ -274,8 +274,11 @@ def profile_document(pdf_path: str, max_pages: int = None) -> DocumentProfile:
                 image_area += max(0.0, x1 - x0) * max(0.0, y1 - y0)
             coverage = min(1.0, image_area / area)
             # Halaman dengan sedikit teks native, atau didominasi gambar dengan teks tipis (hasil
-            # scan + stempel).
-            needs_ocr = chars < min_chars or (coverage > 0.6 and chars < min_chars * 3)
+            # scan + stempel). Halaman kosong tanpa gambar maupun vektor padat tidak memaksa OCR.
+            has_visual = coverage > 0.0 or len(page.get_drawings()) >= 20
+            needs_ocr = (chars < min_chars and has_visual) or (
+                coverage > 0.6 and chars < min_chars * 3
+            )
             pages.append(PageProfile(idx + 1, chars, round(coverage, 3), needs_ocr))
 
     count = len(pages)

@@ -219,6 +219,8 @@ def _process_table_block(lines: list[str], table_idx: int) -> dict[str, Any] | N
 
         rows.append(row_dict)
 
+    headers, rows = _gabung_kolom_mata_uang(headers, rows)
+
     return {
         "table_index": table_idx,
         "headers": headers,
@@ -226,6 +228,54 @@ def _process_table_block(lines: list[str], table_idx: int) -> dict[str, Any] | N
         "rows": rows,
         "raw_markdown": "\n".join(lines),
     }
+
+
+_SIMBOL_MATA_UANG = re.compile(r"^(?:rp\.?|idr|usd|us\$|\$)$", re.IGNORECASE)
+
+
+def _gabung_kolom_mata_uang(
+    headers: list[str], rows: list[dict[str, Any]]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """
+    Docling sering memecah kolom harga bergaya akuntansi Excel menjadi dua: kolom kiri berisi
+    simbol mata uang ('Rp' / 'IDR') dan kolom kanannya tidak berjudul ('Kolom_9' atau
+    duplikat '<header>_1') berisi angkanya. Keduanya digabung ke kolom kiri agar detect_item_columns
+    dan pembaca nominal menemukannya utuh.
+    """
+    if len(headers) < 2 or not rows:
+        return headers, rows
+
+    headers = list(headers)
+    i = 0
+    while i < len(headers) - 1:
+        h_cur, h_next = headers[i], headers[i + 1]
+        anon_atau_duplikat = bool(re.fullmatch(r"Kolom_\d+(?:_\d+)?", h_next)) or h_next.startswith(
+            f"{h_cur}_"
+        )
+        if not anon_atau_duplikat:
+            i += 1
+            continue
+        cur_vals = [
+            str(r.get(h_cur) or "").strip() for r in rows if str(r.get(h_cur) or "").strip()
+        ]
+        next_vals = [
+            str(r.get(h_next) or "").strip() for r in rows if str(r.get(h_next) or "").strip()
+        ]
+        if (
+            cur_vals
+            and next_vals
+            and any(_SIMBOL_MATA_UANG.match(v) for v in cur_vals)
+            and not any(re.search(r"\d", v) for v in cur_vals)
+            and any(re.search(r"\d", v) for v in next_vals)
+        ):
+            for r in rows:
+                v1 = str(r.get(h_cur) or "").strip()
+                v2 = str(r.get(h_next) or "").strip()
+                r[h_cur] = f"{v1} {v2}".strip() if (v1 or v2) else ""
+                r.pop(h_next, None)
+            headers.pop(i + 1)
+        i += 1
+    return headers, rows
 
 
 # Batas dua kata yang tersambung karena OCR membuang spasinya: "HargaSatuan", "JmlHarga".
@@ -314,6 +364,8 @@ UNIT_PRICE_KEYWORDS = [
     "price",
     "rate",
     "harga bulanan",
+    "biaya per bulan",
+    "harga per bulan",
     "mrc",
     "otc",
     # Sub-judul di bawah kelompok harga: "Harga Pekerjaan (IDR). Bulanan" | "... . Total".
@@ -324,6 +376,8 @@ TOTAL_KEYWORDS = [
     "jumlah harga",
     "harga total",
     "total price",
+    "subtotal price",
+    "sub total price",
     "ext price",
     "extended price",
     "line total",
@@ -393,6 +447,9 @@ def detect_item_columns(headers: list[str]) -> dict[str, Any]:
                 "ext",
                 "extended",
                 "amount",
+                "description",
+                "uraian",
+                "deskripsi",
             ],
         )
     ]
@@ -403,7 +460,11 @@ def detect_item_columns(headers: list[str]) -> dict[str, Any]:
         and _header_matches(
             h,
             TOTAL_KEYWORDS,
-            ["harga satuan", "satuan harga", "unit price", "sub total", "subtotal"],
+            ["harga satuan", "satuan harga", "unit price"],
+        )
+        and not (
+            _header_matches(h, ["sub total", "subtotal"])
+            and not _header_matches(h, ["price", "harga", "idr", "rp"])
         )
     ]
     if not total:
@@ -418,6 +479,11 @@ def detect_item_columns(headers: list[str]) -> dict[str, Any]:
             if _header_matches(h, ["jumlah", "jml", "jmlah"])
         ]
         total = jumlah[-1:]
+    if not total and not price:
+        biaya = [
+            h for h in headers if h not in (qty_col, desc_col) and _header_matches(h, ["biaya"])
+        ]
+        total = biaya[-1:]
     return {
         "desc": desc_col,
         "qty": qty_col,
@@ -459,7 +525,117 @@ _BARIS_RINGKASAN = re.compile(
     r"|ppn|vat)\b",
     re.IGNORECASE,
 )
+_RINGKASAN_SEL_NON_DESC = re.compile(
+    r"^(?:sub\s*total|grand\s*total|total|tax|ppn|vat|disc(?:ount)?|diskon)\b",
+    re.IGNORECASE,
+)
+_SEL_MATA_UANG_ANGKA = re.compile(r"^(?:rp\.?|idr|usd|us\$)\s*[\d.,]+", re.IGNORECASE)
+_DUA_NOMINAL_SPASI = re.compile(
+    r"^((?:rp\.?|idr|usd|us\$)\s*[\d.,]+)\s+([\d.,]+)(?:\s*(?:rp\.?|idr|usd|us\$))?$",
+    re.IGNORECASE,
+)
+_SEL_NOMINAL_VALID = re.compile(
+    r"^(?:rp\.?|idr|usd|us\$|\$)?\s*[\d.,]+(?:\s*(?:rp\.?|idr|usd|us\$|,?-))?$",
+    re.IGNORECASE,
+)
 _SEL_GRATIS = re.compile(r"^(?:free|gratis|(?:rp\.?\s*)?0+(?:[.,]0+)?(?:,-)?)$", re.IGNORECASE)
+
+
+def _kolom_berisi_nominal(rows: list[dict[str, Any]], col: str) -> bool:
+    """True bila kolom memuat minimal satu nilai harga/gratis murni, bukan teks."""
+    for r in rows:
+        v = str(r.get(col) or "").strip()
+        if not v:
+            continue
+        if (
+            _SEL_NOMINAL_VALID.match(v)
+            or _SEL_GRATIS.match(v)
+            or _DUA_NOMINAL.match(v)
+            or _DUA_NOMINAL_SPASI.match(v)
+        ):
+            return True
+    return False
+
+
+def _tabel_sdm_bukan_harga(
+    headers: list[str], rows: list[dict[str, Any]], total_cols: list[str]
+) -> bool:
+    """
+    Tabel 'No | Role | Amount | Days' pada SPH jasa berisi jumlah orang/hari (bukan harga).
+    Jika total_cols hanya 'Amount' dan header memuat kata Role/Days tanpa simbol mata uang
+    atau angka >= 1000 pada selnya, lewati agar tidak menyingkirkan tabel biaya sebenarnya.
+    """
+    if len(total_cols) != 1 or not _header_matches(total_cols[0], ["amount"]):
+        return False
+    if not any(_header_matches(h, ["role", "days", "hari", "mandays"]) for h in headers):
+        return False
+    col = total_cols[0]
+    for r in rows:
+        val = str(r.get(col) or "").strip()
+        if re.search(r"(?:rp\.?|idr|usd|us\$|\$)", val, re.I):
+            return False
+        if (parse_indonesian_number(val) or 0) >= 1000:
+            return False
+    return True
+
+
+def _pulihkan_kolom_tergeser(
+    headers: list[str], rows: list[dict[str, Any]], cols: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, bool]:
+    """
+    Deteksi tabel yang seluruh sel datanya bergeser satu kolom ke kiri (mis. uraian masuk ke
+    kolom SKU/No dan kolom DESCRIPTION terisi 'Rp 1.749.000'). Kembalikan (rows_baru, dipulihkan):
+    jika bergeser dan bisa digeser kembali ke kanan, kembalikan rows yang diperbaiki; jika
+    tergeser tetapi tidak aman dipulihkan, kembalikan (None, True) agar pemanggil melewatinya.
+    """
+    desc_col = cols["desc"]
+    if desc_col not in headers:
+        return rows, False
+    terisi = []
+    for r in rows:
+        vals = [str(v).strip() for k, v in r.items() if not k.startswith("_") and str(v).strip()]
+        if len(set(vals)) == 1 and len(vals) >= 3:
+            continue
+        desc_v = str(r.get(desc_col) or "").strip()
+        if desc_v:
+            terisi.append(desc_v)
+    if len(terisi) < 2:
+        return rows, False
+    rasio_uang = sum(1 for v in terisi if _SEL_MATA_UANG_ANGKA.match(v)) / len(terisi)
+    if rasio_uang < 0.5:
+        return rows, False
+
+    desc_idx = headers.index(desc_col)
+    if desc_idx == 0:
+        return None, True
+    left_col = headers[desc_idx - 1]
+    left_vals = [
+        str(r.get(left_col) or "").strip() for r in rows if str(r.get(left_col) or "").strip()
+    ]
+    avg_len = sum(len(v) for v in left_vals) / max(len(left_vals), 1)
+    if avg_len < 15 or any(_SEL_MATA_UANG_ANGKA.match(v) for v in left_vals):
+        return None, True
+
+    nominal_cols = set(cols["price"] + cols["total"])
+    repaired: list[dict[str, Any]] = []
+    for r in rows:
+        vals = [str(v).strip() for k, v in r.items() if not k.startswith("_") and str(v).strip()]
+        if len(set(vals)) == 1 and len(vals) >= 3:
+            repaired.append(r)
+            continue
+        new_r: dict[str, Any] = {headers[0]: ""}
+        for j in range(1, len(headers)):
+            new_r[headers[j]] = r.get(headers[j - 1], "")
+        if "_kategori_terdeteksi" in r:
+            new_r["_kategori_terdeteksi"] = r["_kategori_terdeteksi"]
+        for nc in nominal_cols:
+            m = _DUA_NOMINAL_SPASI.match(str(new_r.get(nc) or "").strip())
+            if m and (parse_indonesian_number(m.group(1)) or 0) < (
+                parse_indonesian_number(m.group(2)) or 0
+            ):
+                new_r[nc] = m.group(1).strip()
+        repaired.append(new_r)
+    return repaired, True
 
 
 # Dua nominal tertempel dalam satu sel: "5.000.00050.000.000" atau "5.000.000 50.000.000".
@@ -669,9 +845,24 @@ def extract_item_groups_from_markdown_tables(
 
         if require_price and not price_cols and not total_cols:
             continue
+        if (
+            require_price
+            and not price_cols
+            and _tabel_sdm_bukan_harga(headers, table["rows"], total_cols)
+        ):
+            continue
 
-        for r in table["rows"]:
-            r = _pisah_dua_nominal(r, price_cols, total_cols)
+        table_rows, _ = _pulihkan_kolom_tergeser(headers, table["rows"], cols)
+        if table_rows is None:
+            continue
+
+        table_rows = [_pisah_dua_nominal(r, price_cols, total_cols) for r in table_rows]
+        price_cols = [c for c in price_cols if _kolom_berisi_nominal(table_rows, c)]
+        total_cols = [c for c in total_cols if _kolom_berisi_nominal(table_rows, c)]
+        if require_price and not price_cols and not total_cols:
+            continue
+
+        for r in table_rows:
             raw_desc = r.get(desc_col, "").strip()
             # Baris bernomor yang berharga tetap item walau uraiannya tidak terbaca OCR; uraian
             # dibiarkan kosong untuk diisi PM. Dulu baris ini dibuang dan jumlah item tidak
@@ -732,7 +923,8 @@ def extract_item_groups_from_markdown_tables(
             vol_str = str(r.get(qty_col) or "").strip() if qty_col else ""
             vol = baca_volume(vol_str) if vol_str else 1.0
 
-            unit = r.get(unit_col, "Paket").strip() if unit_col and r.get(unit_col) else "Paket"
+            unit_raw = str(r.get(unit_col) or "").strip() if unit_col else ""
+            unit = unit_raw or "Paket"
             periode = r.get(period_col, "").strip() if period_col and r.get(period_col) else None
 
             # Cari harga satuan efektif (prioritaskan kolom non-nol)
@@ -748,6 +940,12 @@ def extract_item_groups_from_markdown_tables(
                 val = parse_indonesian_number(r.get(tc, 0))
                 if val > 0:
                     h_tot = val
+
+            # Baris ringkasan QuickBooks/ERP menaruh label SUBTOTAL/TAX/VAT di kolom Qty/Satuan.
+            if h_sat == 0.0 and (
+                _RINGKASAN_SEL_NON_DESC.match(vol_str) or _RINGKASAN_SEL_NON_DESC.match(unit_raw)
+            ):
+                continue
 
             # Harga yang tertulis "Free" atau 0 adalah item tanpa biaya, bukan judul kelompok.
             # Kasus nyata (lisensi per pengguna): baris "Free" dulu dilewati dan namanya menjadi

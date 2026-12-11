@@ -62,8 +62,8 @@ class SPHItemDetail(BaseModel):
     volume: float | None = Field(
         ..., alias="Volume / Qty", description="Jumlah kuantitas/volume barang"
     )
-    satuan: str = Field(
-        ...,
+    satuan: str | None = Field(
+        None,
         alias="Satuan",
         description="Satuan unit (Unit, Bulan, Lot, Pcs, License, Paket, Orang, Room, Unit/Bulan, dsb)",
     )

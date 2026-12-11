@@ -88,6 +88,9 @@ def _runtun_kata_pendek_terpanjang(text_lower: str) -> int:
     return terpanjang
 
 
+_SPACED_CAPS_HEADING = re.compile(r"\b(?:[A-Z]\s+){4,}[A-Z]\b")
+
+
 def _detect_severe_ocr_corruption(text: str) -> bool:
     """
     Apakah teks ini rusak parah sehingga layak ditulis ulang oleh LLM?
@@ -103,7 +106,8 @@ def _detect_severe_ocr_corruption(text: str) -> bool:
     """
     if not text:
         return False
-    text_lower = text.lower()
+    normalized = _SPACED_CAPS_HEADING.sub(lambda m: m.group(0).replace(" ", ""), text)
+    text_lower = normalized.lower()
     if any(p in text_lower for p in POTONGAN_RUSAK_TERAMATI):
         return True
     return _runtun_kata_pendek_terpanjang(text_lower) >= MIN_KATA_PENDEK_BERURUTAN

@@ -58,6 +58,7 @@ from app.extractors.reconcile import (  # noqa: F401
     find_terbilang_in_text,
     koreksi_subtotal_salah_kolom,
     koreksi_tanggal_dokumen_ejaan,
+    koreksi_vendor_sph_bukan_klien,
     lengkapi_bea_meterai,
     lengkapi_daftar_pasal_kontrak,
     lengkapi_keterangan_ppn,
@@ -989,6 +990,7 @@ class OllamaExtractor:
             extracted, markdown_text, (extracted.grand_total, extracted.subtotal)
         )
         lengkapi_keterangan_ppn(extracted, markdown_text, "persentase_ppn")
+        koreksi_vendor_sph_bukan_klien(extracted, markdown_text)
         self._lengkapi_tujuan_surat(extracted, markdown_text)
 
         self._lengkapi_rujukan_permintaan(extracted, markdown_text)
