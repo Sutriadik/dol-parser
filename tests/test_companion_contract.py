@@ -335,8 +335,7 @@ def test_sinyal_arah_kontrak_bertentangan_diberi_peringatan():
     assert validate_payload(payload) == []
 
 
-def test_susun_draf_bast_pada_kontrak_ke_vendor_vendor_menjadi_penyerah():
-    from app.companion.generator import hitung_nilai_terverifikasi, susun_draf_bast
+def test_kontrak_ke_vendor_vendor_menjadi_pelaksana():
     from app.evidence.locator import iter_leaf_fields
 
     raw = _sample_contract_extraction()
@@ -364,31 +363,12 @@ def test_susun_draf_bast_pada_kontrak_ke_vendor_vendor_menjadi_penyerah():
         for f, v in iter_leaf_fields(raw["data"])
     ]
     payload = map_contract(raw)
-    reviews = [
-        {
-            "field_path": ef["field_path"],
-            "decision": "benar",
-            "reviewed_ai_value_text": ef["ai_value_text"],
-        }
-        for ef in payload["extracted_field"]
-    ]
-    terverifikasi = hitung_nilai_terverifikasi(
-        payload["extracted_field"],
-        reviews,
-        contract_item=[dict(r, id=i) for i, r in enumerate(payload["contract_item"], 1)],
-    )
-    draf, masalah = susun_draf_bast(
-        payload["contract"][0],
-        payload["contract_party"],
-        payload["contract_item"],
-        payload["contract_requirement"],
-        terverifikasi,
-        kota="Bandung",
-        tanggal_serah_terima="2026-02-15",
-    )
-    assert masalah == []
-    assert draf["penyerah"]["nama_instansi"] == "Rina Kartika Sari"
-    assert draf["penerima"]["nama_instansi"] == "PT Bhakti Unggul Teknovasi"
+    # Peran inilah yang dipakai penyusun BAST di hilir: pelaksana menyerahkan, pemberi kerja
+    # menerima. Pada kontrak ke vendor, vendor (bukan BUT) yang menjadi pelaksana.
+    assert payload["contract"][0]["direction"] == "ke_vendor"
+    peran = {p["role"]: p["org_name_text"] for p in payload["contract_party"]}
+    assert peran["pelaksana"] == "Rina Kartika Sari"
+    assert peran["pemberi_kerja"] == "PT Bhakti Unggul Teknovasi"
 
 
 def test_tidak_ada_nilai_karangan():

@@ -16,14 +16,12 @@ import uvicorn
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
-from app.companion.generator import hitung_nilai_terverifikasi, susun_draf_bast
 from app.companion.payload import build_companion_payload, payload_note
 from app.config import config
 from app.document_ir.adapter import content_hash
 from app.logger import logger
-from app.services.engine import OpenADEEngine
+from app.services.engine import DokumenTidakDidukung, OpenADEEngine
 from app.services.job_queue import DONE, FAILED, QUEUED, Job, JobQueue, new_job_id
 
 tags_metadata = [
@@ -96,7 +94,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     lifespan=lifespan,
     title="Open ADE - Document Parser & Extractor",
-    description="Evidence-grounded Document AI & Extraction untuk Kontrak/SPK, SPH, dan BAST "
+    description="Evidence-grounded Document AI & Extraction untuk Kontrak/SPK dan SPH "
     "(Docling, RapidOCR, Ollama Qwen 2.5)",
     version="1.1.0",
     openapi_tags=tags_metadata,
@@ -113,6 +111,12 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-API-Key"],
 )
+
+
+@app.exception_handler(DokumenTidakDidukung)
+def _dokumen_tidak_didukung(_request, e: DokumenTidakDidukung) -> JSONResponse:
+    """422, bukan 500: klien (n8n) bisa menindaklanjuti, mis. mengirim ulang sebagai kontrak."""
+    return JSONResponse(status_code=422, content={"detail": str(e)})
 
 
 def require_api_key(x_api_key: str = Header(None, alias="X-API-Key")) -> None:
@@ -240,7 +244,7 @@ def _berkas_unggahan(file: UploadFile):
     temp_path = _save_upload(file)
     try:
         yield temp_path
-    except HTTPException:
+    except (HTTPException, DokumenTidakDidukung):
         raise
     except Exception as e:
         raise _galat_internal(e) from e
@@ -302,7 +306,7 @@ def get_system_info():
     return {
         "service": "Open ADE (Autonomous Document Extraction)",
         "allowed_file_types": sorted(ALLOWED_SUFFIXES),
-        "supported_document_types": ["CONTRACT", "SPK", "SPH", "BAST", "AUTO"],
+        "supported_document_types": ["CONTRACT", "SPK", "SPH", "AUTO"],
         "ollama_config": {
             "model": config.OLLAMA_MODEL,
             "context_window": config.OLLAMA_NUM_CTX,
@@ -355,14 +359,14 @@ def parse_document_endpoint(
 )
 def extract_document_endpoint(
     markdown_text: str = Form(..., description="Teks hasil parsing dokumen dalam format Markdown"),
-    doc_type: str = Form(
-        "auto", description="Tipe dokumen: 'auto', 'contract', 'sph', atau 'bast'"
-    ),
+    doc_type: str = Form("auto", description="Tipe dokumen: 'auto', 'contract', atau 'sph'"),
 ):
     try:
         with _engine_lock:
             extracted, resolved_type = engine.extract(markdown_text, doc_type=doc_type)
         return {"document_type": resolved_type, "data": extracted.model_dump(by_alias=True)}
+    except DokumenTidakDidukung:
+        raise
     except Exception as e:
         raise _galat_internal(e) from e
 
@@ -377,8 +381,8 @@ def _build_api_response(result: dict, source_path: Path = None) -> dict:
 
     `companion_payload` adalah bentuk yang dipakai NocoDB (tabel dol_schema, nama teknis
     kolom). Pada arsitektur briefing (hlm. 8) n8n yang mem-POST-nya, FastAPI hanya
-    mengembalikannya. Untuk jenis dokumen yang tabelnya belum berlaku (BAST), nilainya None
-    dan alasannya ada di `companion_catatan`.
+    mengembalikannya. Untuk jenis dokumen yang belum punya pemeta, nilainya None dan alasannya
+    ada di `companion_catatan`.
 
     `source_path` harus dipanggil selagi berkas unggahan masih ada: kunci idempotensi
     companion dihitung dari byte berkas itu.
@@ -448,9 +452,7 @@ def _push_to_nocodb(companion_payload: dict) -> dict:
 )
 def process_full_endpoint(
     file: UploadFile = File(..., description="File PDF/DOCX/Gambar yang ingin diproses"),
-    doc_type: str = Form(
-        "auto", description="Tipe dokumen: 'auto', 'contract', 'sph', atau 'bast'"
-    ),
+    doc_type: str = Form("auto", description="Tipe dokumen: 'auto', 'contract', atau 'sph'"),
     max_pages: int = Form(None, description="Batas maksimal halaman (opsional)"),
     ocr: str = Form(
         None,
@@ -481,6 +483,8 @@ def _run_job(job: Job) -> dict:
     """Dijalankan di worker thread. Membersihkan berkas unggahan apa pun hasilnya."""
     try:
         return _run_job_inti(job)
+    except DokumenTidakDidukung:
+        raise  # pesannya aman dan berguna untuk n8n, juga di production
     except Exception as e:
         if not config.is_production:
             raise
@@ -571,9 +575,7 @@ job_queue = JobQueue(runner=_run_job, notifier=_notify_callback)
 )
 def submit_job_endpoint(
     file: UploadFile = File(..., description="File PDF/DOCX/Gambar yang ingin diproses"),
-    doc_type: str = Form(
-        "auto", description="Tipe dokumen: 'auto', 'contract', 'sph', atau 'bast'"
-    ),
+    doc_type: str = Form("auto", description="Tipe dokumen: 'auto', 'contract', atau 'sph'"),
     max_pages: int = Form(None, description="Batas maksimal halaman (opsional)"),
     ocr: str = Form(
         None, description="Mesin OCR: 'rapidocr' (default), 'mac', 'tesseract', 'paddle'"
@@ -663,53 +665,6 @@ def list_jobs_endpoint(limit: int = 50, document_id: str = None):
             "jobs": [j.summary() for j in job_queue.find_by_document(document_id)],
         }
     return {"stats": job_queue.stats(), "jobs": job_queue.list_jobs(limit=limit)}
-
-
-class BastDraftRequest(BaseModel):
-    """Masukan n8n dari tabel dol_schema untuk menyusun draf BAST secara deterministik."""
-
-    kontrak: dict
-    pihak: list[dict]
-    rincian: list[dict]
-    syarat: list[dict] = Field(default_factory=list)
-    extracted_fields: list[dict] = Field(default_factory=list)
-    reviews: list[dict] = Field(default_factory=list)
-    nilai_terverifikasi: dict[str, str] | None = None
-    kota: str | None = None
-    tanggal_serah_terima: str | None = None
-    volume_diserahkan: dict[int, float] | None = None
-    sertakan_harga: bool = False
-
-
-@app.post(
-    "/api/v1/bast/draft",
-    dependencies=[Depends(require_api_key)],
-    tags=["Integrasi n8n"],
-    summary="Susun data draf BAST deterministik dari kontrak terverifikasi PM",
-    description=(
-        "Membaca nilai yang sudah dikonfirmasi PM (atau menghitungnya dari extracted_fields + "
-        "reviews), lalu menyusun kepala, penyerah/penerima, rincian, dan lampiran wajib BAST. "
-        "Menolak menyusun draf (`siap=false`) bila masih ada field wajib yang belum dikunci PM."
-    ),
-)
-def build_bast_draft_endpoint(req: BastDraftRequest):
-    nilai = req.nilai_terverifikasi
-    if nilai is None:
-        nilai = hitung_nilai_terverifikasi(
-            req.extracted_fields, req.reviews, contract_item=req.rincian
-        )
-    draf, masalah = susun_draf_bast(
-        req.kontrak,
-        req.pihak,
-        req.rincian,
-        req.syarat,
-        nilai,
-        kota=req.kota,
-        tanggal_serah_terima=req.tanggal_serah_terima,
-        volume_diserahkan=req.volume_diserahkan,
-        sertakan_harga=req.sertakan_harga,
-    )
-    return {"siap": draf is not None, "draf": draf, "masalah": masalah}
 
 
 if __name__ == "__main__":

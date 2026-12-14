@@ -992,6 +992,9 @@ def _buat_kolom_tampilan(
         if r.is_error:
             judul_tabel = spec[nama]["title"]
             print(f"   ❌ kolom '{k['judul']}' di {judul_tabel}: {r.status_code} {r.text[:200]}")
+            print(
+                f"   GAGAL: kolom '{k['judul']}' di {judul_tabel}: {r.status_code} {r.text[:200]}"
+            )
         r.raise_for_status()
         dibuat += 1
     return dibuat

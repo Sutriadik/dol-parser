@@ -1,5 +1,5 @@
 """
-Pemeta hasil ekstraksi -> tabel dol-schema, pusher NocoDB, dan penyusun draf BAST.
+Pemeta hasil ekstraksi kontrak & SPH -> tabel dol-schema, dan pusher NocoDB.
 
 Paket ini bergantung pada repo dol-schema yang dipasang dari folder sejajar
 (`pip install -e ../dol-schema`). Versinya tidak dikunci pip, jadi diperiksa di sini, saat

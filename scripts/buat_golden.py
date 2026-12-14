@@ -57,13 +57,6 @@ CRITICAL_DEFAULT = {
         "Subtotal",
         "Grand Total",
     ],
-    "bast": [
-        "Nomor BAST",
-        "Nama Pekerjaan",
-        "Tanggal Serah Terima",
-        "Pihak Pertama.Nama Perusahaan",
-        "Pihak Kedua.Nama Perusahaan",
-    ],
 }
 
 

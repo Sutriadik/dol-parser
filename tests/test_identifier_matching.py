@@ -434,8 +434,7 @@ def test_hasil_pembersihan_tetap_potongan_teks_dokumen():
     assert bersihkan_nama_pekerjaan(asli) in asli
 
 
-def test_pembersih_nama_pekerjaan_terpasang_di_ketiga_skema():
-    from app.schemas.bast import BASTExtractionSchema
+def test_pembersih_nama_pekerjaan_terpasang_di_skema_kontrak_dan_sph():
     from app.schemas.contract import ContractExtractionSchema
     from app.schemas.sph import SPHExtractionSchema
 
@@ -457,14 +456,7 @@ def test_pembersih_nama_pekerjaan_terpasang_di_ketiga_skema():
             "Grand Total": 1,
         }
     )
-    bast = BASTExtractionSchema.model_validate(
-        {
-            "Pihak Pertama": pihak,
-            "Pihak Kedua": pihak,
-            "Nama Pekerjaan": "Berita Acara Serah Terima Pengadaan Router Contoh",
-        }
-    )
-    assert kontrak.nama_pekerjaan == sph.perihal == bast.nama_pekerjaan == "Pengadaan Router Contoh"
+    assert kontrak.nama_pekerjaan == sph.perihal == "Pengadaan Router Contoh"
 
 
 @pytest.mark.parametrize(

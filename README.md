@@ -1,8 +1,10 @@
 # dol-parser: Parser & Ekstraktor Dokumen Project (Open ADE)
 
 Membaca PDF **Kontrak/SPK dan SPH vendor** lalu mengeluarkan data terstruktur yang tertaut
-ke kutipan sumbernya, siap masuk NocoDB untuk dikonfirmasi PM. BAST juga bisa diekstrak,
-tetapi belum dikirim ke NocoDB: tabelnya masih usulan (lihat repo `dol-schema`).
+ke kutipan sumbernya, siap masuk NocoDB untuk dikonfirmasi PM. BAST tidak dibaca di sini:
+BAST disusun dol-bast-compiler (Network Engineer) dan dirender layanan RPA. Dari kontrak,
+dol-parser hanya mengekstrak *aturan* BAST-nya (lampiran wajib, syarat serah terima, boleh
+parsial). PDF yang terdeteksi BAST ditolak dengan HTTP 422.
 
 Ini bagian **AI Engineer** dari Delivery Ops Layer, lapisan otomasi yang berdiri di
 sebelah MyBhakti, bukan di dalamnya. Dua komponen lain dipegang rekan setim:
@@ -157,8 +159,8 @@ Python (n8n `ajv` maupun compiler BAST), `dol-schema` juga menyediakan `generate
 
 1. **Hasil ekstraksi tidak pernah otomatis dipakai.** Nilai sistem (Hasil Ekstraksi) dan
    keputusan PM (Keputusan PM) adalah tabel terpisah; pipeline ditolak bila mencoba menulis
-   ke tabel PM. Dokumen hilir hanya memakai nilai yang dikonfirmasi PM
-   (`app/companion/generator.py`, view `nilai_terverifikasi`).
+   ke tabel PM. Dokumen hilir hanya memakai nilai yang dikonfirmasi PM (view
+   `nilai_terverifikasi` di dol-schema, dibaca langsung oleh compiler/n8n).
 2. **Dokumen yang sudah mulai diperiksa PM tidak ditimpa.** Pusher menolak mengirim ulang
    dokumen yang sudah punya Keputusan PM, kecuali diminta (`--timpa-yang-direview`).
 3. **Tidak ada nilai karangan.** Nilai yang tidak terbaca dikirim kosong; tidak ada kota,
@@ -262,7 +264,7 @@ menandai kasus ini, jadi harga item dan subtotalnya muncul sebagai `perlu_dicek`
 | `app/schemas/` | skema Pydantic **ekstraksi** per jenis dokumen (bukan skema database) |
 | `app/validation/` | aturan bisnis (mis. subtotal + PPN = grand total) |
 | `app/evidence/` | menautkan tiap field ke kutipan & bounding box asalnya |
-| `app/companion/` | pemeta hasil ekstraksi → tabel dol-schema, pusher NocoDB, penyusun draf BAST |
+| `app/companion/` | pemeta hasil ekstraksi kontrak & SPH → tabel dol-schema, pusher NocoDB |
 | `eval/` | harness akurasi terhadap `eval/golden/` |
 | `scripts/` | `companion.py` (payload & push), `nocodb_setup.py` (base & cek), `cek_ocr.py` (mesin OCR yang hidup), `buat_golden.py` (rangka golden) |
 

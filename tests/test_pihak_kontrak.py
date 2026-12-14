@@ -686,7 +686,7 @@ def test_nilai_pendek_yang_kebetulan_sama_dengan_contoh_dibiarkan():
     assert buang_salinan_contoh(sph, "Dokumen lain", PROMPT_CONTOH) == []
 
 
-def test_penjaga_salinan_contoh_terpasang_di_ketiga_jenis_dokumen():
+def test_penjaga_salinan_contoh_terpasang_di_kontrak_dan_sph():
     import inspect
 
     sumber = "".join(
@@ -694,10 +694,9 @@ def test_penjaga_salinan_contoh_terpasang_di_ketiga_jenis_dokumen():
         for m in (
             OllamaExtractor.extract_contract,
             OllamaExtractor.extract_sph,
-            OllamaExtractor.extract_bast,
         )
     )
-    assert sumber.count("buang_salinan_contoh(") == 3
+    assert sumber.count("buang_salinan_contoh(") == 2
 
 
 def test_kelengkapan_pasal_meterai_dokumen_pendukung_permil_dan_daftar_nomor():

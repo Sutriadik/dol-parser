@@ -34,7 +34,6 @@ from app.parsers.table_extractor import (
     gabung_sel_gabungan,
 )
 from app.parsers.text_cleaner import cari_nama_serupa, kumpulkan_nama_bersih
-from app.schemas.bast import BASTItemDetail
 from app.schemas.contract import KlausulSerahTerimaDetail, PasalKontrakDetail
 from app.schemas.sph import SPHExtractionSchema
 
@@ -267,26 +266,6 @@ def koreksi_subtotal_salah_kolom(
                 )
                 setattr(extracted, attr, jumlah_item)
                 return
-
-
-def reconcile_bast_items(
-    llm_items: list[BASTItemDetail], table_items: list[dict[str, Any]]
-) -> list[BASTItemDetail]:
-    """
-    BAST umumnya tidak punya kolom harga, jadi tidak ada nilai numerik untuk memvalidasi
-    silang seperti pada kontrak/SPH (_reconcile_items). Pilih tabel hasil parsing
-    deterministik jika baris tabelnya sama banyak/lebih banyak dari LLM, atau LLM sama
-    sekali tidak menghasilkan item.
-    """
-    if not table_items or (llm_items and len(table_items) < len(llm_items)):
-        return llm_items
-    try:
-        validated = [BASTItemDetail.model_validate(t) for t in table_items]
-    except Exception as e:
-        logger.warning(f"Item tabel BAST tidak valid, tetap memakai item LLM: {e}")
-        return llm_items
-    logger.info(f"Item BAST dari tabel dipakai ({len(llm_items)} LLM → {len(validated)} tabel)")
-    return validated
 
 
 def nominal_tertulis(nilai: float, markdown_text: str) -> bool:

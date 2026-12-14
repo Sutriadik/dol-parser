@@ -76,11 +76,22 @@ def test_jenis_dokumen_tanpa_pemeta_menghasilkan_none():
     assert "belum punya pemeta" in resp["companion_catatan"]
 
 
-def test_bast_tidak_dikirim_karena_tabelnya_ditunda():
-    extraction = dict(_sample_contract_extraction(), document_type="bast")
-    resp = main._build_api_response(_engine_result(extraction))
-    assert resp["companion_payload"] is None
-    assert "ditunda" in resp["companion_catatan"]
+def test_endpoint_extract_menolak_bast_dengan_422_dan_alasan(monkeypatch):
+    """n8n harus menerima alasan yang bisa ditindaklanjuti, bukan 500 'kesalahan internal'."""
+    from tests.test_audit_fixes import _engine_dengan_extractor_palsu
+
+    monkeypatch.setattr(main, "engine", _engine_dengan_extractor_palsu())
+    # Production: pesan galat biasa disembunyikan, tapi penolakan BAST harus tetap terbaca.
+    monkeypatch.setattr(config, "API_KEY", "rahasia-uji")
+    monkeypatch.setattr(config, "ENV", "production")
+    with TestClient(main.app) as c:
+        r = c.post(
+            "/api/v1/extract",
+            data={"markdown_text": "BERITA ACARA SERAH TERIMA (BAST)\n...", "doc_type": "bast"},
+            headers={"X-API-Key": "rahasia-uji"},
+        )
+    assert r.status_code == 422
+    assert "dol-bast-compiler" in r.json()["detail"]
 
 
 def test_push_tanpa_payload_companion_ditolak(monkeypatch):
@@ -219,40 +230,3 @@ def test_payload_kontrak_dan_sph_lolos_json_schema_dol_schema():
         assert payload is not None
         galat = list(validator.iter_errors(payload))
         assert galat == [], f"{nama} gagal payload.schema.json: {[e.message for e in galat]}"
-
-
-def test_endpoint_bast_draft_siap_dan_tolak_belum_konfirmasi(monkeypatch):
-    from tests.test_generator_bast import _kontrak_dari_db, _semua_dikonfirmasi
-
-    kontrak, pihak, rincian, syarat = _kontrak_dari_db()
-    body = {
-        "kontrak": kontrak,
-        "pihak": pihak,
-        "rincian": rincian,
-        "syarat": syarat,
-        "nilai_terverifikasi": _semua_dikonfirmasi(),
-        "kota": "Bandung",
-        "tanggal_serah_terima": "2026-02-15",
-    }
-
-    monkeypatch.setattr(config, "API_KEY", "rahasia-uji")
-    with TestClient(main.app) as c:
-        tanpa_kunci = c.post("/api/v1/bast/draft", json=body)
-        assert tanpa_kunci.status_code == 401
-
-        r_ok = c.post("/api/v1/bast/draft", json=body, headers={"X-API-Key": "rahasia-uji"})
-        assert r_ok.status_code == 200
-        j_ok = r_ok.json()
-        assert j_ok["siap"] is True
-        assert j_ok["masalah"] == []
-        assert j_ok["draf"]["kepala"]["kota_serah_terima"] == "Bandung"
-
-        body_kurang = dict(body, nilai_terverifikasi={})
-        r_fail = c.post(
-            "/api/v1/bast/draft", json=body_kurang, headers={"X-API-Key": "rahasia-uji"}
-        )
-        assert r_fail.status_code == 200
-        j_fail = r_fail.json()
-        assert j_fail["siap"] is False
-        assert j_fail["draf"] is None
-        assert "belum dikonfirmasi PM: Nomor Kontrak Kerja" in j_fail["masalah"]

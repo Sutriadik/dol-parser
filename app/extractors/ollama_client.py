@@ -42,8 +42,6 @@ from app.extractors.llm_output import (  # noqa: F401 -- konstanta diekspor ulan
     strip_runaway_digits,
 )
 from app.extractors.prompts import (
-    BAST_EXTRACTION_SYSTEM_PROMPT,
-    BAST_RETRY_PROMPT_TEMPLATE,
     CONTRACT_EXTRACTION_SYSTEM_PROMPT,
     CONTRACT_RETRY_PROMPT_TEMPLATE,
     SPH_EXTRACTION_SYSTEM_PROMPT,
@@ -67,7 +65,6 @@ from app.extractors.reconcile import (  # noqa: F401
     prefer_confirmed_amount,
     rapikan_dokumen_pendukung,
     rapikan_syarat_serah_terima,
-    reconcile_bast_items,
     reconcile_items,
     sanitize_sph_totals,
     saring_syarat_lampiran_bast,
@@ -75,10 +72,8 @@ from app.extractors.reconcile import (  # noqa: F401
 from app.logger import logger
 from app.parsers.table_extractor import (
     extract_item_groups_from_markdown_tables,
-    extract_items_from_markdown_tables,
     extract_tables_from_markdown,
 )
-from app.schemas.bast import BASTExtractionSchema, BASTItemDetail
 from app.schemas.contract import (
     ContractExtractionSchema,
     ItemBarangPekerjaan,
@@ -309,14 +304,6 @@ class OllamaExtractor:
         intros, templates = [], {}
         for g in triggered:
             intros.append(f"- {g['intro']} {g['task']}")
-            try:
-                t_dict = json.loads(g["template"])
-                if g.get("wrap"):
-                    templates[g["wrap"]] = t_dict
-                else:
-                    templates.update(t_dict)
-            except Exception:
-                pass
 
         if not templates:
             return {}
@@ -890,7 +877,7 @@ class OllamaExtractor:
 
     def _reconcile_parties(
         self,
-        extracted: ContractExtractionSchema | BASTExtractionSchema,
+        extracted: ContractExtractionSchema,
         markdown_text: str,
         penerima_surat_pihak_kedua: bool = False,
     ) -> None:
@@ -1040,39 +1027,3 @@ class OllamaExtractor:
         ):
             logger.info(f"Perihal SPH dilengkapi dari surat permintaan yang dirujuk: {lengkap}")
             extracted.perihal = lengkap
-
-    def extract_bast(self, markdown_text: str) -> BASTExtractionSchema:
-        """
-        BAST (Berita Acara Serah Terima) -- dokumen yang memicu penagihan (lihat Delivery Ops
-        Layer briefing: prioritas utama otomasi). Reuse targeted-clause dari kontrak karena
-        keduanya sama-sama memuat blok "PIHAK PERTAMA/KEDUA"; group lain (bank, tanggal
-        pembuatan dsb) otomatis tidak terpicu karena nama field BAST berbeda.
-        """
-        extracted: BASTExtractionSchema = self._run_extraction(
-            markdown_text,
-            "BAST (Berita Acara Serah Terima)",
-            BAST_EXTRACTION_SYSTEM_PROMPT,
-            BASTExtractionSchema,
-            BAST_RETRY_PROMPT_TEMPLATE,
-            self._extract_targeted_clauses,
-            targeted_min_chars=800,
-        )
-        buang_salinan_contoh(
-            extracted, markdown_text, BAST_EXTRACTION_SYSTEM_PROMPT + BAST_RETRY_PROMPT_TEMPLATE
-        )
-        extracted.items = reconcile_bast_items(
-            extracted.items,
-            extract_items_from_markdown_tables(markdown_text, doc_type="bast"),
-        )
-        if not extracted.items:
-            extracted.items = self._fill_items_via_llm(
-                BASTItemDetail,
-                "Daftar Barang/Pekerjaan Diserahkan",
-                ("Deskripsi", "Volume", "Satuan"),
-            )
-        extracted.items = clean_and_number_items(extracted.items, "deskripsi", "nomor")
-        self._reconcile_parties(extracted, markdown_text)
-        koreksi_tanggal_dokumen_ejaan(extracted, markdown_text, attr="tanggal_serah_terima")
-        if not extracted.daftar_tabel_terstruktur:
-            extracted.daftar_tabel_terstruktur = extract_tables_from_markdown(markdown_text) or None
-        return extracted

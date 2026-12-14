@@ -820,11 +820,7 @@ def extract_item_groups_from_markdown_tables(
     tables = extract_tables_from_markdown(markdown_text)
     kelompok_item: list[list[dict[str, Any]]] = []
 
-    # BAST (Berita Acara Serah Terima) mendaftar barang/pekerjaan yang diserahkan TANPA kolom
-    # harga -- tabel itu valid untuk BAST, tapi untuk kontrak/SPH tabel tanpa harga biasanya
-    # daftar pejabat/jadwal/SLA, bukan BoQ.
-    require_price = doc_type.lower() != "bast"
-
+    # Untuk kontrak/SPH, tabel tanpa kolom harga biasanya daftar pejabat/jadwal/SLA, bukan BoQ.
     current_kategori = None
     kategori_item_counter = 0
     table_item_counter = 0
@@ -843,13 +839,9 @@ def extract_item_groups_from_markdown_tables(
         )
         price_cols, total_cols = cols["price"], cols["total"]
 
-        if require_price and not price_cols and not total_cols:
+        if not price_cols and not total_cols:
             continue
-        if (
-            require_price
-            and not price_cols
-            and _tabel_sdm_bukan_harga(headers, table["rows"], total_cols)
-        ):
+        if not price_cols and _tabel_sdm_bukan_harga(headers, table["rows"], total_cols):
             continue
 
         table_rows, _ = _pulihkan_kolom_tergeser(headers, table["rows"], cols)
@@ -859,7 +851,7 @@ def extract_item_groups_from_markdown_tables(
         table_rows = [_pisah_dua_nominal(r, price_cols, total_cols) for r in table_rows]
         price_cols = [c for c in price_cols if _kolom_berisi_nominal(table_rows, c)]
         total_cols = [c for c in total_cols if _kolom_berisi_nominal(table_rows, c)]
-        if require_price and not price_cols and not total_cols:
+        if not price_cols and not total_cols:
             continue
 
         for r in table_rows:
@@ -979,17 +971,11 @@ def extract_item_groups_from_markdown_tables(
                 extra[qty_col] = vol_str
 
             # Baris tanpa harga di tabel BoQ = judul kelompok atau header yang terulang (hasil OCR),
-            # bukan item yang ditagih. Untuk BAST, tidak adanya harga itu normal -- jangan di-skip.
+            # bukan item yang ditagih.
             # Kecuali baris bernomor yang volumenya tertulis: itu item tanpa harga (lisensi
             # gratis dengan sel harga kosong). Dulu namanya menjadi kategori item berikutnya.
             item_tanpa_harga = str(no_val).isdigit() and bool(vol_str) and vol is not None
-            if (
-                require_price
-                and h_sat == 0.0
-                and h_tot == 0.0
-                and not gratis
-                and not item_tanpa_harga
-            ):
+            if h_sat == 0.0 and h_tot == 0.0 and not gratis and not item_tanpa_harga:
                 if not _header_matches(clean_desc, DESC_KEYWORDS + ["uralan"]):
                     current_kategori = clean_desc
                 continue
@@ -1017,16 +1003,6 @@ def extract_item_groups_from_markdown_tables(
                     "Jumlah Harga": h_tot or nol,
                     "Jenis Biaya": jenis_biaya_baris(r, price_cols + total_cols),
                     "Keterangan": _keterangan_gratis(sel_harga),
-                    "Atribut Tambahan": extra if extra else None,
-                }
-            elif doc_type.lower() == "bast":
-                item_dict = {
-                    "No": item_seq_no,
-                    "Deskripsi": clean_desc,
-                    "Volume": vol,
-                    "Satuan": unit,
-                    "Hasil Uji Terima": None,
-                    "Keterangan": None,
                     "Atribut Tambahan": extra if extra else None,
                 }
             else:

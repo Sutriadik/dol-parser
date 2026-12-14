@@ -9,7 +9,7 @@ Open ADE: CLI payload companion (skema dol-schema): kontrak dan SPH.
     python scripts/companion.py --push FILE.companion.json --dry-run   # rencana kirim
     python scripts/companion.py --push FILE.companion.json              # kirim sungguhan
 
-Dokumen BAST tidak dipetakan: tabel BAST masih usulan (ditunda) di dol-schema.
+Hanya kontrak & SPH; BAST tidak dibaca dol-parser.
 Skema & kamus data: ../dol-schema (generated/KAMUS_DATA.md).
 """
 

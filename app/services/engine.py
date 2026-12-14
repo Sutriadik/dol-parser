@@ -28,7 +28,6 @@ from app.extractors.reconcile import pasangkan_penandatangan
 from app.ingestion.header_ocr import ekstrak_teks_kop_gambar, release_header_ocr_memory
 from app.ingestion.profiler import DocumentProfile, profile_document, strip_hidden_text
 from app.logger import logger
-from app.schemas.bast import BASTExtractionSchema
 from app.schemas.common import (
     BoundingBox,
     FieldVisualGrounding,
@@ -56,6 +55,9 @@ from app.validation.rules import (
 MIN_CHARS_PER_PAGE_AFTER_OCR = 50
 CONTRACT_TYPES = {"contract", "spk", "perjanjian"}
 SPH_TYPES = {"sph", "penawaran", "quote"}
+# BAST tidak dibaca dol-parser: BAST dihasilkan sistem (compiler milik Network Engineer,
+# render milik RPA; briefing hlm. 13 & 15), bukan diekstrak. Bila classifier mengenali BAST,
+# dokumen ditolak dengan pesan jelas -- jatuh ke schema kontrak justru menghasilkan data ngawur.
 BAST_TYPES = {"bast"}
 
 
@@ -115,6 +117,11 @@ class ParsingError(Exception):
 
 class ExtractionError(Exception):
     """Raised when data extraction fails."""
+
+
+class DokumenTidakDidukung(ExtractionError):
+    """Jenis dokumen yang sengaja tidak dibaca dol-parser (mis. BAST). Pesannya aman dikirim ke
+    klien di production: tidak memuat isi dokumen."""
 
 
 class OpenADEEngine:
@@ -304,7 +311,7 @@ class OpenADEEngine:
     # stage 2: extract
     def extract(
         self, markdown_text: str, doc_type: str = "auto"
-    ) -> tuple[ContractExtractionSchema | SPHExtractionSchema | BASTExtractionSchema, str]:
+    ) -> tuple[ContractExtractionSchema | SPHExtractionSchema, str]:
         resolved = doc_type.lower()
         if resolved == "auto":
             classification = self.classifier.classify(markdown_text)
@@ -313,13 +320,18 @@ class OpenADEEngine:
                 f"Auto-Classified: [{resolved.upper()}] ({classification.confidence * 100:.0f}%)"
             )
 
+        if resolved in BAST_TYPES:
+            raise DokumenTidakDidukung(
+                "Dokumen terdeteksi sebagai BAST. dol-parser hanya membaca kontrak/SPK dan SPH; "
+                "BAST disusun oleh dol-bast-compiler, bukan diekstrak. Bila ini sebenarnya "
+                "kontrak, kirim ulang dengan doc_type='contract'."
+            )
+
         self.extractor.reset_stats()
         started = time.time()
         try:
             if resolved in SPH_TYPES:
                 extracted, resolved = self.extractor.extract_sph(markdown_text), "sph"
-            elif resolved in BAST_TYPES:
-                extracted, resolved = self.extractor.extract_bast(markdown_text), "bast"
             else:
                 if resolved not in CONTRACT_TYPES:
                     logger.warning(
@@ -469,9 +481,7 @@ class OpenADEEngine:
         data = extracted.model_dump(by_alias=True)
         # Wakil pihak dicocokkan dengan kolom tanda tangan (bbox), sesudah LLM dan sebelum
         # validasi, supaya status bukti dan aturan wakil pihak memakai nilai yang sudah dicek.
-        penandatangan = (
-            pasangkan_penandatangan(data, ir) if detected_type in ("contract", "bast") else []
-        )
+        penandatangan = pasangkan_penandatangan(data, ir) if detected_type == "contract" else []
 
         t = time.time()
         validation = validate_extraction(detected_type, data)

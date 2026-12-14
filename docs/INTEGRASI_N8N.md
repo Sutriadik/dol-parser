@@ -116,8 +116,9 @@ hanya pada iterasi terakhir.
 ## Memasukkan hasilnya ke NocoDB
 
 Hasil job memuat `companion_payload`: baris per tabel dol-schema, dengan **nama teknis**
-kolom. Untuk dokumen BAST nilainya `null` dan alasannya ada di `companion_catatan` (tabel
-BAST masih usulan).
+kolom. Dokumen yang terdeteksi BAST tidak sampai ke sini: job gagal dengan pesan bahwa BAST
+disusun dol-bast-compiler (endpoint sinkron membalas HTTP 422). Bila dokumennya sebenarnya
+kontrak, kirim ulang dengan `doc_type=contract`.
 
 ```
 { "document":             [ {...} ],
@@ -223,33 +224,14 @@ curl -X POST localhost:8000/api/v1/jobs \
 curl "localhost:8000/api/v1/jobs/<job_id>?include_result=true" -H "X-API-Key: $OPENADE_API_KEY"
 ```
 
-### Menyusun draf BAST dari kontrak terverifikasi (`POST /api/v1/bast/draft`)
+### Data kontrak untuk draf BAST
 
-Saat kontrak di NocoDB sudah melewati gerbang `kesiapan_bast`, n8n dapat memanggil endpoint
-sinkron ini (deterministik, tanpa OCR/LLM) dengan baris `contract`, `contract_party`,
-`contract_item`, `contract_requirement`, serta `extracted_fields` + `reviews` (atau langsung
-`nilai_terverifikasi`):
-
-```bash
-curl -X POST localhost:8000/api/v1/bast/draft \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: $OPENADE_API_KEY" \
-  -d '{
-    "kontrak": {"currency": "IDR"},
-    "pihak": [...],
-    "rincian": [...],
-    "syarat": [...],
-    "extracted_fields": [...],
-    "reviews": [...],
-    "kota": "Bandung",
-    "tanggal_serah_terima": "2026-02-15"
-  }'
-```
-
-Respons selalu HTTP `200`: bila `siap` bernilai `true`, field `draf` berisi struktur `kepala`,
-`penyerah`, `penerima`, `rincian`, dan `lampiran_wajib` siap kirim ke layanan render; bila
-masih ada field wajib belum dikonfirmasi PM, `siap` bernilai `false`, `draf` = `null`, dan
-rincian kekurangannya ada di `masalah`.
+dol-parser **tidak** menyusun draf BAST (endpoint `POST /api/v1/bast/draft` dihapus Desember
+2026: perakitan BAST milik dol-bast-compiler, render milik RPA; briefing hlm. 13 & 15). Nilai
+kontrak yang sudah dikunci PM dibaca langsung dari view `nilai_terverifikasi` dan tabel
+`contract_party`, `contract_item`, `contract_requirement` di database. Logika penyusun lama
+(termasuk aturan "tanpa nilai karangan" dan serah terima parsial) masih bisa dilihat di
+riwayat git dol-parser, commit `034fb47`, berkas `app/companion/generator.py`.
 
 ---
 

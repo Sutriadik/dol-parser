@@ -413,40 +413,10 @@ def validate_sph(data: dict[str, Any]) -> ValidationReport:
     return c.report()
 
 
-def validate_bast(data: dict[str, Any]) -> ValidationReport:
-    c = _Checker()
-    _check_required(c, ["Pihak Pertama.Nama Perusahaan", "Pihak Kedua.Nama Perusahaan"], data)
-    _check_parties_distinct(c, data)
-    _check_field_date_order(
-        c, "serah_terima_after_po_kontrak", "Tanggal PO / Kontrak", "Tanggal Serah Terima", data
-    )
-
-    c.rule("references_source_document")
-    if not data.get("Nomor PO / Kontrak") and not data.get("Nama Pekerjaan"):
-        c.add(
-            "references_source_document",
-            Severity.WARNING,
-            ["Nomor PO / Kontrak", "Nama Pekerjaan"],
-            "BAST tidak merujuk ke nomor PO/Kontrak maupun nama pekerjaan apa pun -- sulit "
-            "ditautkan ke dokumen sumbernya",
-        )
-
-    c.rule("has_items")
-    if not data.get("Daftar Barang/Pekerjaan Diserahkan"):
-        c.add(
-            "has_items",
-            Severity.WARNING,
-            ["Daftar Barang/Pekerjaan Diserahkan"],
-            "Tidak ada barang/pekerjaan yang tercatat diserahterimakan",
-        )
-    return c.report()
-
-
 # Nominal uang yang menentukan tagihan. Nilainya harus bisa ditunjukkan di dokumen.
 AMOUNT_FIELDS: dict[str, list[str]] = {
     "contract": ["sub total", "Total PPN", "Total Harga Pekerjaan"],
     "sph": ["Subtotal", "Nilai PPN", "Grand Total"],
-    "bast": ["Nilai Pengadaan"],
 }
 
 
@@ -658,7 +628,6 @@ def note_penandatangan(
 _VALIDATORS: dict[str, Callable[[dict[str, Any]], ValidationReport]] = {
     "contract": validate_contract,
     "sph": validate_sph,
-    "bast": validate_bast,
 }
 
 

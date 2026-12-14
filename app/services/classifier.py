@@ -56,6 +56,8 @@ _RULES: dict[str, list[tuple[str, float]]] = {
         (r"\bPENAWARAN\s+BIAYA\b", 2.5),
         (r"\bVALIDITY\b", 1.0),
     ],
+    # BAST tetap DIKENALI walau tidak diekstrak: engine menolaknya dengan pesan jelas. Tanpa
+    # aturan ini BAST jatuh ke schema kontrak dan PM menerima data kontrak yang ngawur.
     "bast": [
         (r"\bBERITA\s+ACARA\s+SERAH\s+TERIMA\b", 3.5),
         (r"\bBAST\b", 2.5),

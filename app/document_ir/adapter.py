@@ -3,6 +3,7 @@ Open ADE: Adapter: parser output -> DocumentIR.
 
 Docling, PaddleOCR (spatial), dan PP-Structure saat ini sama-sama menghasilkan
 LandingAIParsedResponse, sehingga satu adapter ini sudah mencakup ketiganya.
+Docling menghasilkan LandingAIParsedResponse, sehingga satu adapter ini sudah cukup.
 Output parse LandingAI ADE asli (tanpa field `text`, hanya `range` ke markdown)
 juga didukung, sehingga hasil LandingAI bisa dipakai sebagai pembanding grounding.
 """

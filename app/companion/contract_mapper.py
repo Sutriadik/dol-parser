@@ -15,8 +15,9 @@ Aturan yang dijaga di sini:
   (`ke_vendor`: BUT `pemberi_kerja`), dan sebutan "Pihak Pertama/Kedua" bisa tertukar pada
   kedua arah. Penentuan peran memakai bukti rekening penerima, kalimat pembayaran, surat/
   penunjukan, serta profil pihak; bila meragukan atau bertentangan, dicatat `[warning]`.
-- **Draf BAST tidak dibuat di sini.** Tabel BAST masih usulan; penyusunan BAST nanti membaca
-  nilai yang sudah dikonfirmasi PM dari database (lihat app/companion/generator.py).
+- **Draf BAST tidak dibuat di dol-parser.** Yang disiapkan di sini hanya aturannya dari
+  kontrak (lampiran wajib, syarat serah terima, boleh parsial). Perakitan BAST milik
+  dol-bast-compiler (Network) dan render milik RPA (briefing hlm. 13 & 15).
 """
 
 from __future__ import annotations

@@ -141,11 +141,12 @@ Kadang juga dalam versi Indonesia: `Tidak bisa terhubung ke Ollama di http://127
   yang nilainya berubah akan muncul sebagai basi (view `field_review_stale`) dan harus
   diputuskan ulang.
 
-### `companion_payload` bernilai `null` untuk dokumen BAST
+### HTTP 422 / job gagal: "Dokumen terdeteksi sebagai BAST"
 
-- **Penyebab:** disengaja. Tabel BAST masih usulan di dol-schema (status `ditunda`);
-  alasannya tertulis di `companion_catatan`. Hasil ekstraksinya tetap ada di
-  `storage/outputs/extraction/*.extract.json`.
+- **Penyebab:** disengaja. dol-parser hanya membaca kontrak/SPK dan SPH; BAST disusun
+  dol-bast-compiler, bukan diekstrak.
+- **Perbaikan:** bila dokumennya sebenarnya kontrak (mis. kontrak yang judulnya menyebut serah
+  terima), kirim ulang dengan `doc_type=contract`.
 
 ### `tidak ada berkas asli maupun run_info.document_id; identitas dokumen tidak bisa ditentukan`
 

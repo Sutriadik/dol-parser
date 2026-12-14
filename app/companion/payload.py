@@ -4,9 +4,8 @@ Open ADE: Satu pintu dari hasil ekstraksi ke payload companion (skema dol_schema
 Dipakai oleh CLI (`scripts/companion.py`) dan API (`app/main.py`), supaya kedua jalur
 menghasilkan tabel yang sama.
 
-Hanya jenis dokumen yang tabelnya BERLAKU yang menghasilkan payload: kontrak dan SPH.
-Tabel BAST masih usulan (status `ditunda` di dol_schema), jadi dokumen BAST tetap diekstrak
-dan hasilnya tersimpan di `*.extract.json`, tetapi tidak dikirim ke NocoDB.
+Hanya kontrak dan SPH yang menghasilkan payload. BAST tidak dibaca dol-parser sama sekali
+(ditolak engine): BAST disusun dol-bast-compiler milik Network Engineer.
 """
 
 from __future__ import annotations
@@ -21,10 +20,6 @@ from app.logger import logger
 from dol_schema import validate_payload
 
 SUPPORTED_TYPES = ("contract", "sph")
-DEFERRED_TYPES = {
-    "bast": "Tabel BAST masih usulan (ditunda di dol-schema); hasil ekstraksi BAST hanya "
-    "tersimpan di *.extract.json sampai skemanya disepakati bersama RPA & Network.",
-}
 
 
 class PayloadTidakValid(ValueError):
@@ -36,7 +31,7 @@ def payload_note(doc_type: str | None) -> str | None:
     t = (doc_type or "").lower()
     if t in SUPPORTED_TYPES:
         return None
-    return DEFERRED_TYPES.get(t, f"Jenis dokumen '{t}' belum punya pemeta companion.")
+    return f"Jenis dokumen '{t}' belum punya pemeta companion."
 
 
 def build_companion_payload(

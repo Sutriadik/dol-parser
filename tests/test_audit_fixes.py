@@ -861,121 +861,35 @@ def test_classifier_detects_bast():
     assert doc_type == "bast" and conf >= 0.95
 
 
-def test_table_extractor_handles_bast_tables_without_price_columns():
-    from app.parsers.table_extractor import extract_items_from_markdown_tables
-
-    items = extract_items_from_markdown_tables(BAST_SAMPLE_MD, doc_type="bast")
-    assert len(items) == 2
-    assert items[0]["No"] == "1"
-    assert items[0]["Deskripsi"] == "Access Point Wi-Fi 6 Indoor"
-    assert items[0]["Volume"] == 10.0
-    assert items[0]["Satuan"] == "Unit"
-    assert items[1]["No"] == "2"
-
-
-def test_bast_schema_validates_full_and_minimal_data():
-    from app.schemas.bast import BASTExtractionSchema
-
-    full = {
-        "Nomor BAST": None,
-        "Nama Pekerjaan": "Pengadaan Access Point",
-        "Nomor PO / Kontrak": "210/00/BIS-01/BUT/2031",
-        "Tanggal PO / Kontrak": "10 Januari 2031",
-        "Tanggal Serah Terima": "10 Februari 2031",
-        "Pihak Pertama": {
-            "Nama Perusahaan": "Dinas Contoh",
-            "Nama Representative": "Rina Kartika",
-            "Jabatan": "Kepala Bidang",
-            "Alamat": None,
-        },
-        "Pihak Kedua": {
-            "Nama Perusahaan": "PT Contoh Jaringan Sejahtera",
-            "Nama Representative": "Bayu Pratama",
-            "Jabatan": "Direktur",
-            "Alamat": None,
-        },
-        "Daftar Barang/Pekerjaan Diserahkan": [
-            {"No": "1", "Deskripsi": "Access Point", "Volume": 10, "Satuan": "Unit"}
-        ],
-        "Nilai Pengadaan": None,
-        "Pernyataan Penerimaan": "diterima dalam kondisi baik",
-        "Tanggal Uji Terima": None,
-        "Hasil Uji Terima Keseluruhan": None,
-        "Dokumen Pendukung": ["PO/Kontrak"],
-    }
-    extracted = BASTExtractionSchema.model_validate(full)
-    assert extracted.nomor_bast is None and extracted.items[0].deskripsi == "Access Point"
-
-    # Minimal: BAST tanpa nomor sendiri dan tanpa detail pejabat -- harus tetap valid (tidak crash).
-    minimal = {
-        "Pihak Pertama": {"Nama Perusahaan": "Dinas Contoh"},
-        "Pihak Kedua": {"Nama Perusahaan": "PT Contoh"},
-        "Daftar Barang/Pekerjaan Diserahkan": [],
-    }
-    extracted_min = BASTExtractionSchema.model_validate(minimal)
-    assert extracted_min.items == [] and extracted_min.pihak_pertama.jabatan is None
-
-
-def test_validate_bast_flags_identical_parties_and_bad_date_order():
-    data = {
-        "Pihak Pertama": {"Nama Perusahaan": "PT Sama", "Alamat": "Jl. Sama"},
-        "Pihak Kedua": {"Nama Perusahaan": "PT Sama", "Alamat": "Jl. Sama"},
-        "Tanggal PO / Kontrak": "10 Februari 2031",
-        "Tanggal Serah Terima": "5 Januari 2031",
-        "Daftar Barang/Pekerjaan Diserahkan": [{"Deskripsi": "Item A"}],
-    }
-    from app.validation.rules import validate_bast
-
-    report = validate_bast(data)
-    rules = {i.rule for i in report.issues}
-    assert "parties_distinct" in rules
-    assert "serah_terima_after_po_kontrak" in rules
-    assert report.status == "fail"
-
-
-def test_validate_bast_passes_on_clean_document():
-    from app.validation.rules import validate_bast
-
-    data = {
-        "Pihak Pertama": {"Nama Perusahaan": "Dinas Contoh", "Alamat": "Jl. A"},
-        "Pihak Kedua": {"Nama Perusahaan": "PT Vendor Contoh", "Alamat": "Jl. B"},
-        "Nomor PO / Kontrak": "210/00/BIS-01/BUT/2031",
-        "Nama Pekerjaan": "Pengadaan Access Point",
-        "Tanggal PO / Kontrak": "10 Januari 2031",
-        "Tanggal Serah Terima": "10 Februari 2031",
-        "Daftar Barang/Pekerjaan Diserahkan": [
-            {"Deskripsi": "Access Point", "Volume": 10, "Satuan": "Unit"}
-        ],
-    }
-    assert validate_bast(data).status == "pass"
-
-
-def test_engine_dispatches_bast_extraction_without_llm_call():
-    """engine.extract() harus memanggil extractor.extract_bast(), bukan jatuh ke kontrak."""
-    from app.schemas.bast import BASTExtractionSchema
+def _engine_dengan_extractor_palsu():
     from app.services.engine import OpenADEEngine
 
-    class _FakeExtractor:
+    class _ExtractorTakBolehDipanggil:
         llm_calls = 0
         llm_seconds = 0.0
 
         def reset_stats(self):
             pass
 
-        def extract_bast(self, markdown_text):
-            return BASTExtractionSchema.model_validate(
-                {
-                    "Pihak Pertama": {"Nama Perusahaan": "A"},
-                    "Pihak Kedua": {"Nama Perusahaan": "B"},
-                    "Daftar Barang/Pekerjaan Diserahkan": [],
-                }
-            )
+        def __getattr__(self, nama):
+            raise AssertionError(f"extractor.{nama} tidak boleh dipanggil untuk BAST")
 
     engine = OpenADEEngine()
-    engine._extractor = _FakeExtractor()
-    extracted, resolved = engine.extract(BAST_SAMPLE_MD, doc_type="bast")
-    assert resolved == "bast"
-    assert isinstance(extracted, BASTExtractionSchema)
+    engine._extractor = _ExtractorTakBolehDipanggil()
+    return engine
+
+
+@pytest.mark.parametrize("doc_type", ["bast", "auto"])
+def test_engine_menolak_bast_tanpa_memanggil_llm(doc_type):
+    """
+    BAST disusun dol-bast-compiler, bukan dibaca dol-parser (briefing hlm. 13 & 15). Dulu
+    BAST diekstrak; kini ditolak dengan pesan jelas, dan tidak boleh jatuh ke schema kontrak.
+    """
+    from app.services.engine import DokumenTidakDidukung
+
+    engine = _engine_dengan_extractor_palsu()
+    with pytest.raises(DokumenTidakDidukung, match="BAST"):
+        engine.extract(BAST_SAMPLE_MD, doc_type=doc_type)
 
 
 def test_classifier_detects_spmk_as_contract_family():
@@ -1032,6 +946,7 @@ def engine_bertiruan(tmp_path, monkeypatch):
         mesin._docling = _ParserTiruan("docling", docling_galat)
         mesin._paddle = _ParserTiruan("paddle")
         return mesin, str(pdf), mesin._docling, mesin._paddle
+        return mesin, str(pdf), mesin._docling
 
     return _buat
 
