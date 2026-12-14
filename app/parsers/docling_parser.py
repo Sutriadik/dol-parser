@@ -156,6 +156,7 @@ def _resolve_ocr_engine(requested: str | None = None) -> _OcrEngine:
 
     def _load(key: str):
         class_name, kwargs, _desc = _OCR_ENGINES[key]
+        # pyrefly: ignore[missing-import]
         from docling.datamodel import pipeline_options as po
 
         return getattr(po, class_name)(**kwargs)
@@ -304,8 +305,13 @@ class DoclingParser:
     def _get_converter(self, do_ocr: bool, ocr_engine: str | None = None):
         cache_key = (do_ocr, (ocr_engine or config.OCR_ENGINE or "auto").strip().lower())
         if cache_key not in self._converters:
+            # pyrefly: ignore[missing-import]
             from docling.datamodel.base_models import InputFormat
+
+            # pyrefly: ignore[missing-import]
             from docling.datamodel.pipeline_options import PdfPipelineOptions
+
+            # pyrefly: ignore[missing-import]
             from docling.document_converter import DocumentConverter, PdfFormatOption
 
             options = PdfPipelineOptions()
@@ -313,6 +319,7 @@ class DoclingParser:
             options.do_table_structure = True
             # Tanpa ini Docling memakai default-nya sendiri dan tidak memanfaatkan seluruh core.
             try:
+                # pyrefly: ignore[missing-import]
                 from docling.datamodel.pipeline_options import AcceleratorDevice, AcceleratorOptions
 
                 options.accelerator_options = AcceleratorOptions(
