@@ -1112,3 +1112,51 @@ def test_persentase_ppn_diambil_dari_label_tabel_ppn_tanpa_menimpa_llm():
     terisi = SimpleNamespace(keterangan_ppn=None, persentase_ppn="12%")
     lengkapi_keterangan_ppn(terisi, "| PPN 11% : | 11.000.000 |\n", "persentase_ppn")
     assert terisi.persentase_ppn == "12%"
+
+
+# Galat yang dulu ditelan diam-diam (except Exception: pass / return tanpa jejak).
+class _PencatatLog:
+    def __init__(self):
+        self.peringatan = []
+
+    def warning(self, pesan, *a, **k):
+        self.peringatan.append(str(pesan))
+
+    def __getattr__(self, _nama):
+        return lambda *a, **k: None
+
+
+def test_klasifikasi_llm_gagal_bersuara_lalu_memakai_aturan(monkeypatch):
+    from app.services import classifier as modul
+
+    log = _PencatatLog()
+    monkeypatch.setattr(modul, "logger", log, raising=False)
+    kls = modul.DocumentClassifier()
+
+    class _KlienMati:
+        def chat(self, **_):
+            raise ConnectionError("Ollama tidak hidup")
+
+    kls._client = _KlienMati()
+    hasil = kls.classify("dokumen tanpa ciri jelas")
+    assert hasil.reasoning == "Rule-based classification fallback"
+    assert any("Ollama tidak hidup" in p for p in log.peringatan)
+
+
+def test_template_grup_klausul_yang_rusak_tidak_hilang_diam_diam(monkeypatch):
+    """Template ditulis developer: bila bukan JSON sah itu bug, harus terlihat, bukan grupnya
+    hilang dari permintaan LLM tanpa jejak."""
+    from app.extractors import ollama_client as modul
+
+    ext = modul.OllamaExtractor()
+    tugas = []
+    monkeypatch.setattr(ext, "_ask_json", lambda s, d, t: tugas.append(t) or {})
+    null = ["Pihak Pertama.Nama Perusahaan", "Nama Bank", "Jangka Waktu", "Lokasi"]
+    ext._extract_targeted_clauses("sistem", "dokumen", null)
+    assert tugas and "Pihak Pertama" in tugas[0] and "Nama Bank" in tugas[0]
+
+    monkeypatch.setattr(
+        modul.json, "loads", lambda s, *a, **k: (_ for _ in ()).throw(ValueError("rusak"))
+    )
+    with pytest.raises(ValueError, match="rusak"):
+        ext._extract_targeted_clauses("sistem", "dokumen", null)

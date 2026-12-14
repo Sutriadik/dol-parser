@@ -304,6 +304,13 @@ class OllamaExtractor:
         intros, templates = [], {}
         for g in triggered:
             intros.append(f"- {g['intro']} {g['task']}")
+            # Template ditulis developer: JSON yang rusak adalah bug dan harus terlihat. Dulu
+            # dibungkus `except Exception: pass`, sehingga grupnya hilang dari permintaan.
+            t_dict = json.loads(g["template"])
+            if g.get("wrap"):
+                templates[g["wrap"]] = t_dict
+            else:
+                templates.update(t_dict)
 
         if not templates:
             return {}

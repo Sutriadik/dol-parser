@@ -345,8 +345,8 @@ class DoclingParser:
             size = getattr(page, "size", None)
             if size:
                 return max(getattr(size, "width", 612), 1), max(getattr(size, "height", 792), 1)
-        except Exception:
-            pass
+        except (AttributeError, TypeError):
+            pass  # bentuk objek halaman Docling lain versi: pakai ukuran Letter
         return 612, 792
 
     @staticmethod
@@ -356,8 +356,8 @@ class DoclingParser:
             if hasattr(bbox_obj, "to_top_left_origin"):
                 bbox_obj = bbox_obj.to_top_left_origin(page_height=page_h)
             left, t, r, b = bbox_obj.l, bbox_obj.t, bbox_obj.r, bbox_obj.b
-        except Exception:
-            return None
+        except (AttributeError, TypeError):
+            return None  # tanpa bbox: bukti tetap ada, hanya tanpa kotak di halaman
         xs = sorted(round(max(0.0, min(1.0, v / page_w)), 5) for v in (left, r))
         ys = sorted(round(max(0.0, min(1.0, v / page_h)), 5) for v in (t, b))
         return BoundingBox(xmin=xs[0], ymin=ys[0], xmax=xs[1], ymax=ys[1])
@@ -435,7 +435,10 @@ class DoclingParser:
                 table_df = table.export_to_dataframe(doc=doc)
                 rows = [[str(c) for c in table_df.columns]]
                 rows += [[str(v) for v in row] for row in table_df.itertuples(index=False)]
-            except Exception:
+            except Exception as e:
+                # Tabel yang tidak bisa diekspor hilang dari markdown, padahal bisa jadi tabel
+                # harga. Dulu dilewati tanpa jejak; sekarang setidaknya tercatat.
+                logger.warning(f"Tabel di halaman {page_no} tidak terbaca dan dilewati: {e}")
                 continue
             sumber_halaman.setdefault(page_no, []).extend(c for row in rows[1:] for c in row)
             block = _blok_tabel(rows, bbox, confidence)

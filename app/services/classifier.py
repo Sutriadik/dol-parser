@@ -11,6 +11,7 @@ import re
 from pydantic import BaseModel, Field
 
 from app.config import config
+from app.logger import logger
 
 CLASSIFY_WINDOW_CHARS = 3000
 TITLE_WINDOW_CHARS = 600
@@ -182,7 +183,10 @@ class DocumentClassifier:
                 keep_alive=config.OLLAMA_KEEP_ALIVE,
             )
             return DocumentClassificationResult.model_validate_json(response["message"]["content"])
-        except Exception:
+        except Exception as e:
+            # Fallback ke aturan tetap boleh, tapi harus bersuara: biasanya Ollama mati, dan
+            # itu juga akan menggagalkan tahap ekstraksi sesudahnya.
+            logger.warning(f"Klasifikasi LLM gagal ({type(e).__name__}: {e}); memakai aturan")
             return DocumentClassificationResult(
                 document_type=rule_type,
                 confidence=rule_conf,
