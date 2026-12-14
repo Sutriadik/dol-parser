@@ -1,5 +1,5 @@
 """
-Open ADE: Engine Orchestrator.
+Engine Orchestrator.
 
 Profile → Parse (routed) → Document IR → Classify → Extract → Validate → Evidence → Output.
 

@@ -1,5 +1,5 @@
 """
-Open ADE: Evidence locator (Plan §5.1, §14, §17, §25).
+Evidence locator (Plan §5.1, §14, §17, §25).
 
 Mencari evidence setiap field di DocumentIR, lalu menggabungkannya dengan hasil
 validasi menjadi FieldEvidence berstatus (AUTO_VERIFIED / REVIEW_REQUIRED / ...).

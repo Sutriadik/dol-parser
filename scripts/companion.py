@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open ADE: CLI payload companion (skema dol-schema): kontrak dan SPH.
+CLI payload companion (skema dol-schema): kontrak dan SPH.
 
     python scripts/companion.py --tables                        # tabel & statusnya
     python scripts/companion.py --ddl [--write]                 # schema.sql PostgreSQL

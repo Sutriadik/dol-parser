@@ -1,5 +1,5 @@
 """
-Open ADE: pembersihan teks hasil OCR
+pembersihan teks hasil OCR
 
 Membersihkan output OCR (Docling) sebelum dikirim ke LLM dan sebelum disimpan ke
 *.parse.md.

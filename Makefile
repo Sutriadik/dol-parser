@@ -1,4 +1,4 @@
-# Open ADE — perintah yang sering dipakai.
+# dol-parser — perintah yang sering dipakai.
 #
 # Alasan berkas ini ada: perintah-perintah di bawah sebelumnya hanya hidup di kepala satu
 # orang dan di riwayat shell. Kriteria penilaian magang (briefing hlm. 21) menyebut
@@ -24,7 +24,7 @@ LOAD_ENV := set -a; [ ! -f .env ] || . ./.env; set +a;
 	cek-ocr cek-rahasia rapi cek-gaya uji-jobs bersih
 
 bantuan:  ## Tampilkan daftar perintah ini
-	@echo "Open ADE — perintah yang tersedia:"
+	@echo "dol-parser — perintah yang tersedia:"
 	@echo
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'

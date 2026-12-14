@@ -1,5 +1,5 @@
 """
-Open ADE: Document profiler (Plan §7.1).
+Document profiler (Plan §7.1).
 
 Menentukan karakteristik dokumen per halaman SEBELUM memilih engine, memakai PyMuPDF
 saja (cepat, tanpa model). Hasilnya dipakai router untuk memutuskan apakah OCR perlu.

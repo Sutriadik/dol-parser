@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open ADE: Periksa mesin OCR mana yang benar-benar bisa dipakai di lingkungan ini.
+Periksa mesin OCR mana yang benar-benar bisa dipakai di lingkungan ini.
 
 Dibuat karena kegagalan OCR lintas platform hampir selalu diam: di macOS terpilih Apple
 Vision, di Linux paket itu tidak ada, exception-nya tertelan, dan Docling diam-diam

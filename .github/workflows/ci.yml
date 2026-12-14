@@ -1,4 +1,4 @@
-# CI Open ADE — menjalankan tes dan memindai kredensial pada tiap push.
+# CI dol-parser — menjalankan tes dan memindai kredensial pada tiap push.
 #
 # Kenapa ada: repo ini publik dan pernah nyaris kemasukan token NocoDB. Pemindaian di
 # bawah adalah jaring pengaman yang tidak bergantung pada seseorang ingat menjalankan

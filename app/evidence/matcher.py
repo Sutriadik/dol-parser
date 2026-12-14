@@ -1,5 +1,5 @@
 """
-Open ADE: Evidence matcher: skor kecocokan antara nilai hasil ekstraksi dan teks blok dokumen.
+Evidence matcher: skor kecocokan antara nilai hasil ekstraksi dan teks blok dokumen.
 
 Perbaikan terhadap grounding_linker lama:
 - Teks yang kebetulan mengandung satu angka (mis. alamat "Jl. ... No. 1") dulu diperlakukan

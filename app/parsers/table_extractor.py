@@ -1,5 +1,5 @@
 """
-Open ADE: Table Extractor Module
+Table Extractor Module
 Mengekstrak seluruh tabel Markdown menjadi representasi JSON terstruktur
 tanpa memotong redaksi isi sel.
 """

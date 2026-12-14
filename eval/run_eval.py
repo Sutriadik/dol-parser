@@ -1,5 +1,5 @@
 """
-Open ADE: Evaluation runner (Plan Phase 0/1: baseline + golden dataset).
+Evaluation runner (Plan Phase 0/1: baseline + golden dataset).
 
 Membandingkan output *.extract.json terhadap golden file field-by-field,
 tanpa menjalankan parser/LLM ulang. Jadi setiap perubahan bisa dibuktikan

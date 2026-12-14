@@ -1,5 +1,5 @@
 """
-Open ADE: Normalisasi identifier (nomor dokumen, rekening, NPWP).
+Normalisasi identifier (nomor dokumen, rekening, NPWP).
 
 Masalah yang ditangani. Nomor kontrak adalah field paling kritis di dokumen pengadaan:
 salah satu karakter saja membuat BAST ditolak dan tagihan tertahan. Tetapi justru nomor

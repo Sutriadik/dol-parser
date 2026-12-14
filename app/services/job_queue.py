@@ -1,5 +1,5 @@
 """
-Open ADE: Antrian job asinkron untuk pemanggilan dari n8n.
+Antrian job asinkron untuk pemanggilan dari n8n.
 
 **Kenapa ini ada.** Benchmark di `storage/outputs/bench/_hasil/_ringkasan.json` mencatat
 162-313 detik per dokumen (OCR + 2-3 panggilan LLM). Node HTTP Request di n8n punya timeout

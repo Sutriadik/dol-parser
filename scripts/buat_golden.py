@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open ADE: bikin rangka berkas golden dari hasil ekstraksi.
+bikin rangka berkas golden dari hasil ekstraksi.
 
     python scripts/buat_golden.py "SPH Vendor X.pdf"
     python scripts/buat_golden.py "SPH Vendor X.pdf" --timpa

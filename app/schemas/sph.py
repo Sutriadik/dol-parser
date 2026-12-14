@@ -1,5 +1,5 @@
 """
-Open ADE: Schema: Surat Penawaran Harga (SPH) / Quotation
+Schema: Surat Penawaran Harga (SPH) / Quotation
 
 Schema khusus untuk dokumen penawaran harga vendor,
 termasuk license, hardware, dan jasa IT.

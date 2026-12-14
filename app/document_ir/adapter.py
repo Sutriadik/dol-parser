@@ -1,5 +1,5 @@
 """
-Open ADE: Adapter: parser output -> DocumentIR.
+Adapter: parser output -> DocumentIR.
 
 Docling menghasilkan LandingAIParsedResponse, sehingga satu adapter ini sudah cukup.
 Output parse LandingAI ADE asli (tanpa field `text`, hanya `range` ke markdown)

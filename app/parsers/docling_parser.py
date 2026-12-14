@@ -1,5 +1,5 @@
 """
-Open ADE: Docling Parser (v4: native layout labels + picture detection + block grouping)
+Docling Parser (v4: native layout labels + picture detection + block grouping)
 
 - PDF digital: Docling tanpa OCR (layout + TableFormer saja).
 - PDF scan / mixed: Docling dengan OCR.

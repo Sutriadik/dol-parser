@@ -1,5 +1,5 @@
 """
-Open ADE: Ollama LLM Extraction Client.
+Ollama LLM Extraction Client.
 
 Alur per dokumen: context enrichment → 1x schema extraction → targeted clause (hanya field
 yang null) → retry (opsional) → rekonsiliasi deterministik (tabel, terbilang, hint regex).

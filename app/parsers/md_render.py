@@ -1,5 +1,5 @@
 """
-Open ADE: Aturan tunggal "tipe blok -> Markdown", dipakai SEMUA parser.
+Aturan tunggal "tipe blok -> Markdown", dipakai SEMUA parser.
 
 Markdown harus membedakan footer, judul section, tabel, paragraf, dan isian formulir, apa
 pun mesin OCR-nya. Aturan ini dulu dipisah dari docling_parser.py supaya bisa dipakai juga

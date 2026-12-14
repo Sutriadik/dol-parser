@@ -1,5 +1,5 @@
 """
-Open ADE: Centralized Logging Module
+Centralized Logging Module
 Menggantikan print() statements dengan proper logging framework.
 """
 
@@ -10,7 +10,7 @@ import sys
 
 def setup_logger(name: str = "open_ade", level: str | None = None) -> logging.Logger:
     """
-    Membuat dan mengkonfigurasi logger untuk Open ADE Engine.
+    Membuat dan mengkonfigurasi logger untuk dol-parser.
 
     Args:
         name: Nama logger

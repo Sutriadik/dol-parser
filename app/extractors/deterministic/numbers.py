@@ -1,5 +1,5 @@
 """
-Open ADE: Deterministic number handling (single source of truth).
+Deterministic number handling (single source of truth).
 
 Sebelumnya logika parsing angka tersebar di 4 tempat dengan perilaku berbeda
 (context_analyzer, table_extractor, grounding_linker, text_cleaner). Semua

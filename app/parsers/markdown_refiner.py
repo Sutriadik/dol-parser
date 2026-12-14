@@ -1,5 +1,5 @@
 """
-Open ADE: perbaikan markdown dengan LLM (Qwen 2.5)
+perbaikan markdown dengan LLM (Qwen 2.5)
 
 Modul pasca-parsing yang memanfaatkan penalaran LLM Qwen 2.5 untuk mereparasi
 kerusakan OCR yang parah (misal teks rumpang/hilang karakter "Ber aal ana ea..."),

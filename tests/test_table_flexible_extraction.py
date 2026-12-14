@@ -1,5 +1,5 @@
 """
-Unit Tests untuk Ekstraksi Tabel Fleksibel & Redaksi Lengkap (Open ADE)
+Unit Tests untuk Ekstraksi Tabel Fleksibel & Redaksi Lengkap (dol-parser)
 """
 
 from app.extractors.ollama_client import OllamaExtractor

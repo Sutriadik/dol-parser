@@ -10,7 +10,7 @@ from app.logger import setup_logger
 
 
 class TestSetupLogger:
-    """Pengujian konfigurasi logger Open ADE."""
+    """Pengujian konfigurasi logger dol-parser."""
 
     def test_returns_logger(self):
         lgr = setup_logger("test_logger_1")

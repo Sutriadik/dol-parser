@@ -1,5 +1,5 @@
 """
-Open ADE: Block grouping & semantic annotation (layout awareness, layer 2).
+Block grouping & semantic annotation (layout awareness, layer 2).
 
 Docling sudah memberi label layout asli per elemen (section_header, caption, list_item, dst.)
 dan deteksi gambar (doc.pictures), tapi mengubahnya jadi StructureItem satu-lawan-satu

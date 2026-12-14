@@ -1,5 +1,5 @@
 """
-Open ADE: Rule & cross-field validation (Plan §15).
+Rule & cross-field validation (Plan §15).
 
 Pydantic hanya menjamin tipe/struktur. Modul ini memeriksa apakah nilainya masuk akal
 secara bisnis: total = subtotal + PPN, terbilang = total, jumlah item = subtotal, dst.

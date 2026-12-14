@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open ADE — penyiapan & uji sambungan NocoDB untuk skema dol-schema.
+penyiapan & uji sambungan NocoDB untuk skema dol-schema.
 
     python scripts/nocodb_setup.py --create-base ["DOL Schema 2026.12.1"]
         Buat base berisi tabel dol-schema yang BERLAKU (judul Indonesia) dengan kolom FK
@@ -68,7 +68,7 @@ def _headers() -> dict:
 
 def _require_token() -> bool:
     if not config.NOCODB_API_TOKEN:
-        print("❌ NOCODB_API_TOKEN kosong.")
+        print("GAGAL: NOCODB_API_TOKEN kosong.")
         print("   Ambil di NocoDB: foto profil > Account Settings > Tokens > Add New Token")
         print('   Lalu: export NOCODB_API_TOKEN="<token>"')
         return False
@@ -100,24 +100,24 @@ def cmd_list_tables() -> int:
             bases.raise_for_status()
             pairs = []
             for base in bases.json().get("list", []):
-                print(f"\n📁 Base: {base.get('title')}  (id={base.get('id')})")
+                print(f"\nBase: {base.get('title')}  (id={base.get('id')})")
                 r = client.get(
                     f"{base_url}/api/v2/meta/bases/{base['id']}/tables", headers=_headers()
                 )
                 r.raise_for_status()
                 for t in r.json().get("list", []):
                     name = table_name_for_title(t.get("title"))
-                    tanda = f"✅ {name}" if name else "  "
+                    tanda = f"OK {name}" if name else "  "
                     print(f"   {tanda:26} {t.get('title'):24} {t.get('id')}")
                     if name:
                         pairs.append(f"{name}:{t.get('id')}")
             if pairs:
-                print("\n📋 Salin ke .env (pilih baris dari base yang benar):\n")
+                print("\nSalin ke .env (pilih baris dari base yang benar):\n")
                 print(f'NOCODB_TABLE_IDS="{",".join(pairs)}"')
             else:
-                print("\n⚠️  Belum ada tabel dol-schema. Jalankan --create-base.")
+                print("\nPERINGATAN: Belum ada tabel dol-schema. Jalankan --create-base.")
     except httpx.HTTPError as e:
-        print(f"❌ Gagal menghubungi NocoDB di {base_url}: {e}")
+        print(f"GAGAL: menghubungi NocoDB di {base_url}: {e}")
         return 1
     return 0
 
@@ -128,15 +128,15 @@ def cmd_check() -> int:
     try:
         with httpx.Client(timeout=10.0) as client:
             client.get(f"{base_url}/api/v1/health")
-        print("  ✅ server terjangkau")
+        print("  OK server terjangkau")
     except httpx.HTTPError as e:
-        print(f"  ❌ tidak terjangkau: {e}")
+        print(f"  GAGAL: tidak terjangkau: {e}")
         return 1
     if not _require_token():
         return 1
     table_ids = config.nocodb_table_ids()
     if not table_ids:
-        print("TABEL        : ❌ NOCODB_TABLE_IDS kosong — jalankan --list-tables")
+        print("TABEL        : GAGAL: NOCODB_TABLE_IDS kosong — jalankan --list-tables")
         return 1
     gagal = 0
     with httpx.Client(timeout=15.0) as client:
@@ -150,14 +150,14 @@ def cmd_check() -> int:
                 r.raise_for_status()
                 jumlah = r.json().get("pageInfo", {}).get("totalRows", "?")
                 kunci = "+".join(natural_key(table(name)) or ()) or "—"
-                print(f"  ✅ {name:22} {tid}  ({jumlah} baris, kunci: {kunci})")
+                print(f"  OK {name:22} {tid}  ({jumlah} baris, kunci: {kunci})")
             except (httpx.HTTPError, KeyError) as e:
-                print(f"  ❌ {name:22} {tid}  -> {e}")
+                print(f"  GAGAL: {name:22} {tid}  -> {e}")
                 gagal += 1
     if gagal:
         print(f"\n{gagal} tabel bermasalah. Cek ulang tableId-nya lewat --list-tables.")
         return 1
-    print("\n✅ Semua siap. Push bisa dijalankan.")
+    print("\nOK Semua siap. Push bisa dijalankan.")
     return 0
 
 
@@ -172,7 +172,7 @@ def cmd_compare_schema() -> int:
     with httpx.Client(timeout=15.0) as client:
         for name, t in spec.items():
             if name not in ids:
-                print(f"  ❌ {name:22} tidak ada di NOCODB_TABLE_IDS")
+                print(f"  GAGAL: {name:22} tidak ada di NOCODB_TABLE_IDS")
                 beda += 1
                 continue
             r = client.get(f"{base_url}/api/v2/meta/tables/{ids[name]}", headers=_headers())
@@ -213,14 +213,14 @@ def cmd_compare_schema() -> int:
                     if exp[k] != got[k]
                 ]
             )
-            print(f"  {'✅' if not masalah else '❌'} {name:22} {len(exp):2} kolom")
+            print(f"  {'OK' if not masalah else 'GAGAL'} {name:22} {len(exp):2} kolom")
             for m in masalah:
                 print(f"       {m}")
             beda += bool(masalah)
     if beda:
         print(f"\n{beda} tabel berbeda dari dol-schema {SCHEMA_VERSION}.")
         return 1
-    print(f"\n✅ {len(spec)} tabel NocoDB identik dengan dol-schema {SCHEMA_VERSION}.")
+    print(f"\nOK {len(spec)} tabel NocoDB identik dengan dol-schema {SCHEMA_VERSION}.")
     return 0
 
 
@@ -253,13 +253,13 @@ def _buat_relasi(
             and (c.get("colOptions") or {}).get("fk_related_model_id") == ids[induk]
             for c in sebelum_anak.values()
         ):
-            print(f"   ⏭️  {spec[anak]['title']} → {spec[induk]['title']}: relasi sudah ada")
+            print(f"   lewati:  {spec[anak]['title']} → {spec[induk]['title']}: relasi sudah ada")
             continue
         if any(c["title"] == judul_fk[kolom_fk]["title"] for c in sebelum_anak.values()):
             # Base lama: FK sudah berupa kolom Number berisi data. Mengubahnya di tempat
             # berisiko; buat base baru (make buat-base JUDUL="...").
             print(
-                f"   ⚠️  {spec[anak]['title']}: '{judul_fk[kolom_fk]['title']}' sudah ada "
+                f"   PERINGATAN: {spec[anak]['title']}: '{judul_fk[kolom_fk]['title']}' sudah ada "
                 "sebagai kolom biasa — relasi dilewati, buat base baru"
             )
             continue
@@ -310,7 +310,7 @@ def _buat_relasi(
                 headers=_headers(),
                 json={"title": judul_balik, "uidt": balik["uidt"]},
             ).raise_for_status()
-        print(f"   🔗 {spec[anak]['title']:22} → {spec[induk]['title']} ({f['title']})")
+        print(f"   {spec[anak]['title']:22} → {spec[induk]['title']} ({f['title']})")
 
 
 def _tambah_kolom_kurang(client: httpx.Client, base_url: str, nama: str, tid: str, t: dict) -> int:
@@ -328,7 +328,7 @@ def _tambah_kolom_kurang(client: httpx.Client, base_url: str, nama: str, tid: st
         )
         r.raise_for_status()
         ditambah += 1
-        print(f"   ➕ {t['title']:22} +{f['title']}")
+        print(f"   {t['title']:22} +{f['title']}")
     return ditambah
 
 
@@ -349,9 +349,9 @@ def cmd_create_base(title: str) -> int:
                 )
                 r.raise_for_status()
                 base = r.json()
-                print(f"📁 Base baru: {title}  (id={base['id']})")
+                print(f"Base baru: {title}  (id={base['id']})")
             else:
-                print(f"📁 Base sudah ada: {title}  (id={base['id']}) — dipakai ulang")
+                print(f"Base sudah ada: {title}  (id={base['id']}) — dipakai ulang")
 
             tables_url = f"{base_url}/api/v2/meta/bases/{base['id']}/tables"
             r = client.get(tables_url, headers=_headers())
@@ -363,7 +363,7 @@ def cmd_create_base(title: str) -> int:
                 if t["title"] in ada:
                     ids[name] = ada[t["title"]]
                     if not _tambah_kolom_kurang(client, base_url, name, ids[name], t):
-                        print(f"   ⏭️  {t['title']:22} sudah ada")
+                        print(f"   lewati:  {t['title']:22} sudah ada")
                     continue
                 # Kolom FK tidak dibuat di sini: kolom itu lahir dari relasi Link di bawah.
                 fk = _relasi(name)
@@ -380,19 +380,19 @@ def cmd_create_base(title: str) -> int:
                     },
                 )
                 if r.is_error:
-                    print(f"   ❌ {name}: {r.status_code} {r.text[:300]}")
+                    print(f"   GAGAL: {name}: {r.status_code} {r.text[:300]}")
                     return 1
                 ids[name] = r.json()["id"]
-                print(f"   ✅ {t['title']:22} {len(t['columns']):2d} kolom  {ids[name]}")
+                print(f"   OK {t['title']:22} {len(t['columns']):2d} kolom  {ids[name]}")
 
             # Induk dulu dibuat semua (urutan spec = urutan model), baru relasinya.
             for name in spec:
                 _buat_relasi(client, base_url, name, ids, spec)
     except httpx.HTTPError as e:
-        print(f"❌ Gagal menghubungi NocoDB di {base_url}: {e}")
+        print(f"GAGAL: menghubungi NocoDB di {base_url}: {e}")
         return 1
 
-    print("\n📋 Pasang di .env:\n")
+    print("\nPasang di .env:\n")
     print(f"NOCODB_BASE_ID={base['id']}")
     print(f"NOCODB_TABLE_IDS={','.join(f'{n}:{t}' for n, t in ids.items())}")
     return 0
@@ -1018,7 +1018,6 @@ def _buat_kolom_tampilan(
         )
         if r.is_error:
             judul_tabel = spec[nama]["title"]
-            print(f"   ❌ kolom '{k['judul']}' di {judul_tabel}: {r.status_code} {r.text[:200]}")
             print(
                 f"   GAGAL: kolom '{k['judul']}' di {judul_tabel}: {r.status_code} {r.text[:200]}"
             )
@@ -1189,23 +1188,23 @@ def buat_tampilan(client: httpx.Client, base_url: str, base_id: str, spec: dict)
     ids = {nama: id_tabel[s["title"]] for nama, s in spec.items() if s["title"] in id_tabel}
     kurang = [spec[n]["title"] for n in {t["tabel"] for t in TAMPILAN_PM} if n not in ids]
     if kurang:
-        print(f"   ❌ tabel {kurang} tidak ada di base ini — jalankan --create-base")
+        print(f"   GAGAL: tabel {kurang} tidak ada di base ini — jalankan --create-base")
         return 0
 
     _warnai_pilihan(client, base_url, ids, spec)
     form = _form_keputusan(client, base_url, ids, spec)
-    print(f"   🔗 form Keputusan PM: {form}")
+    print(f"   form Keputusan PM: {form}")
     n = _buat_kolom_tampilan(client, base_url, ids, spec, form)
-    print(f"   ✅ {n} kolom tampilan dibuat")
+    print(f"   OK {n} kolom tampilan dibuat")
 
     dibuat = 0
     for t in TAMPILAN_PM:
         tid = ids[t["tabel"]]
         if any(v["title"] == t["judul"] for v in _views(client, base_url, tid)):
-            print(f"   ⏭️  {spec[t['tabel']]['title']}: '{t['judul']}' sudah ada")
+            print(f"   lewati:  {spec[t['tabel']]['title']}: '{t['judul']}' sudah ada")
             continue
         _isi_tampilan(client, base_url, tid, t, spec)
-        print(f"   ✅ {spec[t['tabel']]['title']:18} '{t['judul']}'  ({len(t['kolom'])} kolom)")
+        print(f"   OK {spec[t['tabel']]['title']:18} '{t['judul']}'  ({len(t['kolom'])} kolom)")
         dibuat += 1
     return dibuat
 
@@ -1221,14 +1220,14 @@ def cmd_create_views(title: str) -> int:
             r.raise_for_status()
             base = next((b for b in r.json().get("list", []) if b.get("title") == title), None)
             if base is None:
-                print(f"❌ Base '{title}' tidak ada. Buat dulu: --create-base")
+                print(f"GAGAL: Base '{title}' tidak ada. Buat dulu: --create-base")
                 return 1
-            print(f"📁 Base: {title}  (id={base['id']})")
+            print(f"Base: {title}  (id={base['id']})")
             dibuat = buat_tampilan(client, base_url, base["id"], to_nocodb_fields()["tables"])
     except httpx.HTTPError as e:
-        print(f"❌ Gagal membuat tampilan di {base_url}: {e}")
+        print(f"GAGAL: membuat tampilan di {base_url}: {e}")
         return 1
-    print(f"\n✅ {dibuat} tampilan dibuat, {len(TAMPILAN_PM) - dibuat} dilewati.")
+    print(f"\nOK {dibuat} tampilan dibuat, {len(TAMPILAN_PM) - dibuat} dilewati.")
     return 0
 
 

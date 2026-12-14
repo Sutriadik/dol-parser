@@ -1,5 +1,5 @@
 """
-Tests for FastAPI endpoints in Open ADE (app/main.py).
+Tes endpoint FastAPI dol-parser (app/main.py).
 """
 
 import io

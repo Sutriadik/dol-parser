@@ -1,5 +1,5 @@
 """
-Open ADE: Alat bersama untuk pemeta companion (kontrak, SPH, BAST).
+Alat bersama untuk pemeta companion (kontrak, SPH, BAST).
 
 Sebelumnya tiap pemeta punya salinan sendiri, dan salinan itu sudah berbeda diam-diam:
 - identitas dokumen: pemeta memakai sha1 berkas, sementara `document_id` yang dibalas ke n8n

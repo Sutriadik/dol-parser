@@ -1,5 +1,5 @@
 """
-Open ADE: Context Analyzer (deterministic pre-processor sebelum LLM).
+Context Analyzer (deterministic pre-processor sebelum LLM).
 
 1. Section Detection: mendeteksi pasal-pasal dokumen kontrak/SPH
 2. Key Entity Pre-extraction: regex berbasis konteks (satu kandidat terbaik per field)

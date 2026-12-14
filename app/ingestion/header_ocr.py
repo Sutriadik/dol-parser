@@ -1,5 +1,5 @@
 """
-Open ADE: OCR strip kop surat halaman 1 untuk PDF native bergambar.
+OCR strip kop surat halaman 1 untuk PDF native bergambar.
 
 Banyak vendor menaruh logo/nama perusahaan di kop surat berbentuk gambar PNG/JPEG pada
 halaman pertama PDF native. Karena halaman itu penuh teks digital, Docling berjalan dengan

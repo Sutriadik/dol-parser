@@ -91,7 +91,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     lifespan=lifespan,
-    title="Open ADE - Document Parser & Extractor",
+    title="dol-parser - Pembaca Kontrak & SPH",
     description="Evidence-grounded Document AI & Extraction untuk Kontrak/SPK dan SPH "
     "(Docling, RapidOCR, Ollama Qwen 2.5)",
     version="1.1.0",
@@ -258,7 +258,7 @@ def _cleanup(path: Path) -> None:
 def read_root():
     return {
         "status": "online",
-        "service": "Open ADE Document AI Service",
+        "service": "dol-parser",
         "version": "1.1.0",
         "model": config.OLLAMA_MODEL,
         "engine": "Docling + RapidOCR + Ollama",
@@ -302,7 +302,7 @@ def health_check():
 )
 def get_system_info():
     return {
-        "service": "Open ADE (Autonomous Document Extraction)",
+        "service": "dol-parser",
         "allowed_file_types": sorted(ALLOWED_SUFFIXES),
         "supported_document_types": ["CONTRACT", "SPK", "SPH", "AUTO"],
         "ollama_config": {
