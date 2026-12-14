@@ -230,3 +230,55 @@ def test_payload_kontrak_dan_sph_lolos_json_schema_dol_schema():
         assert payload is not None
         galat = list(validator.iter_errors(payload))
         assert galat == [], f"{nama} gagal payload.schema.json: {[e.message for e in galat]}"
+
+
+# saran tautan Rincian SPH -> BoQ Permintaan (Bulan 5)
+@pytest.fixture
+def klien_saran(monkeypatch):
+    monkeypatch.setattr(config, "API_KEY", "rahasia-uji")
+    monkeypatch.setattr(config, "NOCODB_PUSH_ENABLED", True)
+    return TestClient(main.app), {"X-API-Key": "rahasia-uji"}
+
+
+def _pusher_saran(monkeypatch, hasil=None, galat=None):
+    from app.companion import nocodb_push
+
+    def palsu(self, content_hash):
+        assert content_hash == "sha-sph"
+        if galat:
+            raise galat
+        return hasil
+
+    monkeypatch.setattr(nocodb_push.CompanionPusher, "sarankan_tautan_sph", palsu)
+
+
+def test_endpoint_saran_tautan_mengembalikan_ringkasan(monkeypatch, klien_saran):
+    klien, kepala = klien_saran
+    _pusher_saran(monkeypatch, hasil={"baris": 3, "disarankan": 2, "kosong": 1})
+    r = klien.post("/api/v1/sph/sha-sph/saran-tautan", headers=kepala)
+    assert r.status_code == 200
+    assert r.json() == {"document_id": "sha-sph", "baris": 3, "disarankan": 2, "kosong": 1}
+
+
+def test_endpoint_saran_tautan_409_bila_sph_belum_tertaut_spph(monkeypatch, klien_saran):
+    from app.companion.nocodb_push import TautanBelumAda
+
+    klien, kepala = klien_saran
+    _pusher_saran(monkeypatch, galat=TautanBelumAda("Isi ID SPPH dulu"))
+    r = klien.post("/api/v1/sph/sha-sph/saran-tautan", headers=kepala)
+    assert r.status_code == 409 and "SPPH" in r.json()["detail"]
+
+
+def test_endpoint_saran_tautan_404_bila_sph_belum_ada(monkeypatch, klien_saran):
+    klien, kepala = klien_saran
+    _pusher_saran(monkeypatch, galat=LookupError("belum ada"))
+    r = klien.post("/api/v1/sph/sha-sph/saran-tautan", headers=kepala)
+    assert r.status_code == 404
+
+
+def test_endpoint_saran_tautan_menghormati_saklar_push(monkeypatch, klien_saran):
+    klien, kepala = klien_saran
+    monkeypatch.setattr(config, "NOCODB_PUSH_ENABLED", False)
+    _pusher_saran(monkeypatch, galat=AssertionError("tidak boleh dipanggil"))
+    r = klien.post("/api/v1/sph/sha-sph/saran-tautan", headers=kepala)
+    assert r.status_code == 409 and "NOCODB_PUSH_ENABLED" in r.json()["detail"]

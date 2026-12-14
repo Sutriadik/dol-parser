@@ -196,3 +196,71 @@ def test_sph_terbitan_but_ditandai_keluar_ke_pelanggan():
     assert arah_sph("PT BUT") == "keluar_ke_pelanggan"
     assert arah_sph("PT Vendor Contoh Abadi") == "masuk_dari_vendor"
     assert arah_sph(None) is None and arah_sph("") is None
+
+
+# saran tautan Rincian SPH -> BoQ Permintaan (Bulan 5, price matching)
+def _permintaan():
+    return [
+        {"Id": 11, "line_no": 1, "item_name": "Fortigate 200F", "unit": "unit", "quantity": 2},
+        {"Id": 12, "line_no": 2, "item_name": "Access Point Indoor WiFi 6", "unit": "unit"},
+        {"Id": 13, "line_no": 3, "item_name": "Kabel UTP Cat6 305m", "unit": "roll"},
+        {"Id": 14, "line_no": 4, "item_name": "Patch Cord Cat6 1m", "unit": "pcs"},
+    ]
+
+
+def _saran_per_baris(baris_sph):
+    from app.companion.sph_mapper import sarankan_tautan
+
+    return {s["line_no"]: s for s in sarankan_tautan(baris_sph, _permintaan())}
+
+
+def test_saran_tautan_part_number_sama_walau_uraian_berbeda():
+    saran = _saran_per_baris(
+        [{"line_no": 1, "description": "Next Generation Firewall", "part_number": "FG-200F"}]
+    )
+    assert saran[1]["suggested_procurement_item_id"] == 11
+    assert saran[1]["suggestion_label"] == "No 1 · Fortigate 200F"
+    assert "200F" in saran[1]["suggestion_reason"].upper()
+    assert saran[1]["suggestion_score"] >= 0.5
+
+
+def test_saran_tautan_gaya_penamaan_vendor_berbeda():
+    saran = _saran_per_baris(
+        [
+            {"line_no": 1, "description": "FG-200F Firewall", "brand": "Fortinet"},
+            {"line_no": 2, "description": "Wireless Access Point WiFi 6 indoor"},
+        ]
+    )
+    assert saran[1]["suggested_procurement_item_id"] == 11
+    assert saran[2]["suggested_procurement_item_id"] == 12
+
+
+def test_saran_tautan_kosong_bila_tidak_ada_yang_mirip():
+    saran = _saran_per_baris([{"line_no": 1, "description": "Jasa Instalasi dan Konfigurasi"}])
+    assert saran[1]["suggested_procurement_item_id"] is None
+    assert saran[1]["suggestion_label"] is None
+    assert saran[1]["suggestion_score"] is None
+
+
+def test_saran_tautan_kode_yang_dipakai_banyak_barang_tidak_menentukan():
+    # "Cat6" ada di dua barang permintaan: bukan pembeda, jadi tidak boleh memaksakan saran.
+    saran = _saran_per_baris([{"line_no": 1, "description": "Konektor RJ45 Cat6"}])
+    assert saran[1]["suggested_procurement_item_id"] is None
+
+
+def test_saran_tautan_satu_ke_satu_skor_tertinggi_menang():
+    saran = _saran_per_baris(
+        [
+            {"line_no": 1, "description": "Fortigate 200F Firewall", "part_number": "FG-200F"},
+            {"line_no": 2, "description": "Lisensi Fortigate 200F 1 tahun"},
+        ]
+    )
+    assert saran[1]["suggested_procurement_item_id"] == 11
+    assert saran[2]["suggested_procurement_item_id"] is None
+
+
+def test_saran_tautan_tidak_pernah_mengisi_tautan_resmi_pm():
+    from app.companion.sph_mapper import sarankan_tautan
+
+    keluar = sarankan_tautan([{"line_no": 1, "description": "Fortigate 200F"}], _permintaan())
+    assert all("procurement_item_id" not in s for s in keluar)

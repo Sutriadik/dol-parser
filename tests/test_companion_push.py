@@ -224,7 +224,7 @@ def test_tampilan_pm_hanya_merujuk_tabel_kolom_dan_pilihan_yang_ada():
         )
         assert not set(dirujuk) - boleh, f"{t['judul']}: {set(dirujuk) - boleh}"
         for k, op, nilai in t.get("filter", []):
-            assert op in {"anyof", "like", "eq", "neq"}
+            assert op in {"anyof", "like", "eq", "neq", "blank", "notblank"}
             if k in kolom and kolom[k].enum:
                 assert set(nilai.split(",")) <= set(kolom[k].enum), f"{t['judul']}: {nilai}"
         assert all(arah in ("asc", "desc") for _, arah in t.get("urut", []))
@@ -724,3 +724,88 @@ def test_tampilan_handoff_network_tanpa_harga_dan_doc_kind():
     deliv = view_by_title["Deliverables Network (Tanpa Harga)"]
     assert not (set(deliv["kolom"]) & {"unit_price", "line_total"})
     assert "evidence_kind" in deliv["kolom"]
+
+
+# saran tautan Rincian SPH -> BoQ Permintaan (Bulan 5)
+def _isi(db, nama, **kolom):
+    from dol_schema import to_nocodb_record
+
+    rows = db.setdefault(nama, [])
+    rec = dict(to_nocodb_record(nama, kolom), Id=len(rows) + 100 * (len(db) + 1))
+    rows.append(rec)
+    return rec["Id"]
+
+
+def _db_sph_tertaut(db, spph_tertaut=True):
+    doc = _isi(db, "document", content_hash="sha-sph", doc_type="sph")
+    req = _isi(db, "procurement_request", request_number="PRM-1", title="Uji")
+    _isi(db, "procurement_item", procurement_request_id=req, line_no=1, item_name="Fortigate 200F")
+    pm = _isi(
+        db, "procurement_item", procurement_request_id=req, line_no=2, item_name="Access Point"
+    )
+    spph = _isi(db, "spph", procurement_request_id=req)
+    sph = _isi(db, "sph", document_id=doc, spph_id=spph if spph_tertaut else None)
+    _isi(db, "sph_item", sph_id=sph, line_no=1, description="FG-200F Firewall")
+    # Baris ini sudah ditautkan PM ke barang lain: saran boleh ada, tautan PM tidak disentuh.
+    _isi(
+        db, "sph_item", sph_id=sph, line_no=2, description="Jasa Instalasi",
+        procurement_item_id=pm,
+    )  # fmt: skip
+    return pm
+
+
+def test_saran_tautan_sph_hanya_menulis_kolom_saran():
+    db, transport = _nocodb_palsu()
+    pm = _db_sph_tertaut(db)
+    hasil = _pusher(transport).sarankan_tautan_sph("sha-sph")
+
+    baris = {r["No Urut"]: r for r in db["sph_item"]}
+    assert baris[1]["Saran BoQ Permintaan"] == "No 1 · Fortigate 200F"
+    assert baris[1]["ID Saran BoQ Permintaan"] == db["procurement_item"][0]["Id"]
+    assert baris[1].get("ID BoQ Permintaan") is None
+    assert baris[2]["Saran BoQ Permintaan"] is None
+    assert baris[2]["ID BoQ Permintaan"] == pm
+    assert hasil == {"baris": 2, "disarankan": 1, "kosong": 1}
+
+
+def test_saran_tautan_sph_ditolak_bila_belum_tertaut_ke_spph():
+    from app.companion.nocodb_push import TautanBelumAda
+
+    db, transport = _nocodb_palsu()
+    _db_sph_tertaut(db, spph_tertaut=False)
+    with pytest.raises(TautanBelumAda, match="SPPH"):
+        _pusher(transport).sarankan_tautan_sph("sha-sph")
+    assert all("Saran BoQ Permintaan" not in r for r in db["sph_item"])
+
+
+def test_saran_tautan_dokumen_tidak_dikenal():
+    _, transport = _nocodb_palsu()
+    with pytest.raises(LookupError):
+        _pusher(transport).sarankan_tautan_sph("sha-tidak-ada")
+
+
+def test_tampilan_saran_tautan_untuk_pm():
+    catatan = _siapkan()
+
+    kol_banding = catatan["kolom_view"][_tampilan(catatan, "Banding Harga Vendor")["id"]]
+    for col in ("sph_item.suggestion_label", "sph_item.suggestion_score"):
+        assert kol_banding[col]["show"] is True
+
+    vid = _tampilan(catatan, "Tautan Belum Diputuskan")["id"]
+    assert catatan["filters"][vid] == [
+        {"fk_column_id": "sph_item.suggestion_label", "comparison_op": "notblank", "value": ""},
+        {
+            "fk_column_id": "sph_item.procurement_item_id",
+            "comparison_op": "blank",
+            "value": "",
+            "logical_op": "and",
+        },
+    ]
+    assert vid in catatan["kunci"]
+    kol = catatan["kolom_view"][vid]
+    for col in (
+        "sph_item.suggestion_label",
+        "sph_item.suggestion_score",
+        "sph_item.suggestion_reason",
+    ):
+        assert kol[col]["show"] is True

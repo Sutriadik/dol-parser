@@ -667,6 +667,34 @@ def list_jobs_endpoint(limit: int = 50, document_id: str = None):
     return {"stats": job_queue.stats(), "jobs": job_queue.list_jobs(limit=limit)}
 
 
+@app.post(
+    "/api/v1/sph/{document_id}/saran-tautan",
+    dependencies=[Depends(require_api_key)],
+    tags=["Integrasi n8n"],
+    summary="Sarankan BoQ Permintaan untuk setiap baris SPH (price matching, Bulan 5)",
+    description=(
+        "Panggil SETELAH n8n mengisi ID SPPH di tabel SPH. Membaca BoQ Permintaan dari SPPH "
+        "itu, lalu mengisi kolom saran di Rincian SPH. Tautan resmi (ID BoQ Permintaan) tetap "
+        "diputuskan PM. Cepat (tanpa OCR/LLM), jadi sinkron. 409 bila SPH belum tertaut ke "
+        "SPPH, 404 bila SPH belum ada di NocoDB."
+    ),
+)
+def saran_tautan_sph_endpoint(document_id: str):
+    _cek_push_aktif()
+    from app.companion.nocodb_push import CompanionPusher, CompanionPushError, TautanBelumAda
+
+    pusher = CompanionPusher(config.NOCODB_URL, config.NOCODB_API_TOKEN, config.nocodb_table_ids())
+    try:
+        hasil = pusher.sarankan_tautan_sph(document_id)
+    except TautanBelumAda as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except (CompanionPushError, httpx.HTTPError) as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    return {"document_id": document_id, **hasil}
+
+
 if __name__ == "__main__":
     # Memproses satu dokumen dari terminal: pakai run.py, bukan berkas ini.
     uvicorn.run(

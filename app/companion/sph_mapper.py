@@ -14,6 +14,8 @@ menghapus isian n8n setiap kali dokumen diproses ulang.
 
 from __future__ import annotations
 
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -107,3 +109,111 @@ def map_sph(
         "extracted_field": extracted_field_rows(result, doc_key),
         "extraction_run": [extraction_run_row(result, doc_key, SCHEMA_VERSION)],
     }
+
+
+# Saran tautan Rincian SPH -> BoQ Permintaan (Bulan 5, price matching).
+# Hanya SARAN: tautan resmi `procurement_item_id` tetap diisi PM. Deterministik, tanpa LLM,
+# supaya cepat (dipanggil n8n sinkron) dan bisa diukur. Lebih baik kosong daripada salah.
+AMBANG_SARAN = 0.5
+_KATA_UMUM = {
+    "dan", "untuk", "dengan", "termasuk", "the", "and", "of", "unit", "pcs", "buah", "set",
+    "lot", "ls", "paket", "pekerjaan", "pengadaan",
+}  # fmt: skip
+
+
+def _token(*teks: Any) -> set[str]:
+    gabung = " ".join(str(t) for t in teks if t)
+    kata = re.split(r"[^0-9a-z]+", gabung.lower())
+    return {k for k in kata if len(k) >= 2 and k not in _KATA_UMUM}
+
+
+def _kode(teks: Any) -> str:
+    return re.sub(r"[^0-9A-Z]", "", str(teks or "").upper())
+
+
+def _kode_model(token: set[str]) -> set[str]:
+    """Token campuran huruf+angka (200f, ax3000, cat6): biasanya tipe/model barang."""
+    return {t for t in token if re.search(r"\d", t) and re.search(r"[a-z]", t) and len(t) >= 3}
+
+
+def _skor_tautan(
+    baris: dict[str, Any], minta: dict[str, Any], kode_unik: set[str]
+) -> tuple[float, list[str]]:
+    t_sph = _token(baris.get("description"), baris.get("specification"), baris.get("part_number"))
+    t_minta = _token(minta.get("item_name"), minta.get("specification"))
+    if not t_sph or not t_minta:
+        return 0.0, []
+    alasan: list[str] = []
+    dice = 2 * len(t_sph & t_minta) / (len(t_sph) + len(t_minta))
+    urut = SequenceMatcher(
+        None, " ".join(sorted(t_sph)), " ".join(sorted(t_minta)), autojunk=False
+    ).ratio()
+    skor = max(dice, urut)
+    if skor >= 0.3:
+        alasan.append(f"uraian {round(skor * 100)}% mirip")
+
+    pn = _kode(baris.get("part_number"))
+    if len(pn) >= 4 and pn in _kode(f"{minta.get('item_name')} {minta.get('specification')}"):
+        skor = max(skor, 0.9)
+        alasan.insert(0, "part number sama")
+    # Kode model hanya dihitung bila menunjuk SATU barang permintaan: "cat6" di kabel dan
+    # patch cord bukan pembeda, dan memakainya akan menyarankan barang yang salah.
+    kode = sorted(_kode_model(t_sph) & _kode_model(t_minta) & kode_unik)
+    if kode:
+        skor = max(skor, 0.7)
+        alasan.insert(0, f"kode {', '.join(k.upper() for k in kode)} sama")
+
+    merek = _token(baris.get("brand"))
+    if merek and merek & t_minta:
+        skor += 0.1
+        alasan.append("merek sama")
+    if txt(baris.get("unit")) and txt(baris.get("unit")) == txt(minta.get("unit")):
+        skor += 0.05  # pemecah seri, tidak cukup sendirian
+    return min(round(skor, 2), 1.0), alasan
+
+
+def sarankan_tautan(
+    baris_sph: list[dict[str, Any]], baris_permintaan: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """
+    Untuk setiap baris SPH: BoQ Permintaan mana yang paling mungkin ditawar baris itu.
+
+    `baris_permintaan` memakai nama teknis dol-schema plus `Id` NocoDB. Penugasan satu-ke-satu
+    dari skor tertinggi; baris tanpa kandidat >= AMBANG_SARAN mendapat saran kosong (None),
+    yang juga menghapus saran lama yang sudah tidak berlaku.
+    """
+    hitung: dict[str, int] = {}
+    for m in baris_permintaan:
+        for k in _kode_model(_token(m.get("item_name"), m.get("specification"))):
+            hitung[k] = hitung.get(k, 0) + 1
+    kode_unik = {k for k, n in hitung.items() if n == 1}
+
+    kandidat = []
+    for b in baris_sph:
+        for m in baris_permintaan:
+            skor, alasan = _skor_tautan(b, m, kode_unik)
+            if skor >= AMBANG_SARAN:
+                kandidat.append((skor, b["line_no"], m, alasan))
+    kandidat.sort(key=lambda k: (-k[0], k[1], k[2].get("line_no") or 0))
+
+    pilih: dict[int, tuple[float, dict[str, Any], list[str]]] = {}
+    terpakai: set[Any] = set()
+    for skor, line_no, m, alasan in kandidat:
+        if line_no in pilih or m["Id"] in terpakai:
+            continue
+        pilih[line_no] = (skor, m, alasan)
+        terpakai.add(m["Id"])
+
+    keluar = []
+    for b in baris_sph:
+        skor, m, alasan = pilih.get(b["line_no"], (None, None, []))
+        keluar.append(
+            {
+                "line_no": b["line_no"],
+                "suggested_procurement_item_id": m["Id"] if m else None,
+                "suggestion_label": f"No {m.get('line_no')} · {m.get('item_name')}" if m else None,
+                "suggestion_score": skor,
+                "suggestion_reason": "; ".join(alasan) if m else None,
+            }
+        )
+    return keluar

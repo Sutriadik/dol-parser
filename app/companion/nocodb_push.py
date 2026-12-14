@@ -37,6 +37,7 @@ from app.companion.mutu import penolakan
 from app.logger import logger
 from dol_schema import (
     ALL_TABLES,
+    from_nocodb_record,
     insert_order,
     natural_key,
     nocodb_title,
@@ -45,13 +46,17 @@ from dol_schema import (
     validate_payload,
 )
 
-__all__ = ["CompanionPusher", "CompanionPushError", "natural_key"]
+__all__ = ["CompanionPusher", "CompanionPushError", "TautanBelumAda", "natural_key"]
 
 _PAGE = 200
 
 
 class CompanionPushError(RuntimeError):
     pass
+
+
+class TautanBelumAda(CompanionPushError):
+    """SPH belum ditautkan ke SPPH oleh n8n, jadi BoQ Permintaannya belum diketahui."""
 
 
 class CompanionPusher:
@@ -343,3 +348,56 @@ class CompanionPusher:
         if rencana["dilewati"]:
             logger.info(f"   dilewati sengaja: {', '.join(rencana['dilewati'])}")
         return dict(hasil, tables=summary, dilewati=rencana["dilewati"])
+
+    # saran tautan Rincian SPH -> BoQ Permintaan (Bulan 5, price matching)
+    def sarankan_tautan_sph(self, content_hash: str) -> dict[str, int]:
+        """
+        Isi kolom saran di Rincian SPH satu dokumen. Dipanggil n8n SETELAH mengisi
+        `sph.spph_id` (parser tidak tahu SPPH mana yang dibalas: vendor jarang menulis
+        nomornya, n8n yang tahu dari thread email).
+
+        Hanya empat kolom saran yang ditulis. `procurement_item_id` milik PM tidak disentuh.
+        """
+        from app.companion.sph_mapper import sarankan_tautan
+
+        if not self.api_token:
+            raise CompanionPushError("NOCODB_API_TOKEN kosong.")
+        with httpx.Client(timeout=self.timeout, transport=self.transport) as client:
+            doc = self._get_all(client, "document", {"content_hash": content_hash})
+            sph = doc and self._get_all(client, "sph", {"document_id": doc[0]["Id"]})
+            if not sph:
+                raise LookupError(f"SPH dengan document_id {content_hash} belum ada di NocoDB.")
+            spph_id = from_nocodb_record("sph", sph[0]).get("spph_id")
+            spph = spph_id and self._get_all(client, "spph", {"Id": spph_id})
+            req_id = spph and from_nocodb_record("spph", spph[0]).get("procurement_request_id")
+            if not req_id:
+                raise TautanBelumAda(
+                    "SPH ini belum ditautkan ke SPPH yang punya Permintaan Pengadaan. "
+                    "Isi ID SPPH di tabel SPH dulu, lalu panggil ulang."
+                )
+            minta = [
+                from_nocodb_record("procurement_item", r)
+                for r in self._get_all(
+                    client, "procurement_item", {"procurement_request_id": req_id}
+                )
+            ]
+            baris = [
+                from_nocodb_record("sph_item", r)
+                for r in self._get_all(client, "sph_item", {"sph_id": sph[0]["Id"]})
+            ]
+            id_baris = {b["line_no"]: b["Id"] for b in baris}
+            saran = sarankan_tautan(baris, minta)
+            if saran:
+                kirim = [
+                    dict(
+                        to_nocodb_record(
+                            "sph_item", {k: v for k, v in s.items() if k != "line_no"}
+                        ),
+                        Id=id_baris[s["line_no"]],
+                    )
+                    for s in saran
+                ]
+                r = client.patch(self._url("sph_item"), headers=self._headers(), json=kirim)
+                r.raise_for_status()
+        isi = sum(1 for s in saran if s["suggested_procurement_item_id"] is not None)
+        return {"baris": len(saran), "disarankan": isi, "kosong": len(saran) - isi}

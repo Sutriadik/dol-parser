@@ -2,12 +2,12 @@
 """
 Open ADE — penyiapan & uji sambungan NocoDB untuk skema dol-schema.
 
-    python scripts/nocodb_setup.py --create-base ["DOL Schema 2026.11.3"]
+    python scripts/nocodb_setup.py --create-base ["DOL Schema 2026.12.1"]
         Buat base berisi tabel dol-schema yang BERLAKU (judul Indonesia) dengan kolom FK
         sebagai relasi Link, lalu cetak NOCODB_TABLE_IDS-nya. Aman diulang; base lain
         tidak disentuh.
 
-    python scripts/nocodb_setup.py --create-views ["DOL Schema 2026.11.3"]
+    python scripts/nocodb_setup.py --create-views ["DOL Schema 2026.12.1"]
         Buat tampilan siap pakai untuk PM di base itu (antrean verifikasi, harga, dokumen
         masuk, rincian per baris). Aman diulang: tampilan yang sudah ada tidak diubah.
 
@@ -837,11 +837,38 @@ TAMPILAN_PM: list[dict] = [
             "Selisih HPS",
             "Status HPS",
             "line_total",
+            "suggestion_label",
+            "suggestion_score",
             "Keputusan",
             "Cek Baris",
         ],
         "kelompok": ["procurement_item_id"],
         "urut": [("unit_price", "asc")],
+        "kunci": True,
+    },
+    {
+        # Saran mesin yang belum diputuskan PM. PM memilih tautan resmi (ID BoQ Permintaan)
+        # dengan melihat saran di sebelahnya; baris hilang dari sini setelah ditautkan.
+        "tabel": "sph_item",
+        "judul": "Tautan Belum Diputuskan",
+        "kolom": [
+            "Vendor",
+            "sph_id",
+            "line_no",
+            "description",
+            "brand",
+            "part_number",
+            "suggestion_label",
+            "suggestion_score",
+            "suggestion_reason",
+            "procurement_item_id",
+        ],
+        "filter": [
+            ("suggestion_label", "notblank", ""),
+            ("procurement_item_id", "blank", ""),
+        ],
+        "kelompok": ["sph_id"],
+        "urut": [("suggestion_score", "asc")],
         "kunci": True,
     },
     {

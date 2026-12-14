@@ -89,6 +89,31 @@ polling**: hasil memuat markdown penuh dan seluruh evidence, bisa puluhan MB.
 
 Untuk tahu berkas ini sudah pernah atau sedang diproses, sebelum mengirim ulang.
 
+### `POST /api/v1/sph/{document_id}/saran-tautan`: saran price matching
+
+Serah terima RPA → AI sesudah SPH masuk NocoDB. Vendor jarang menulis nomor SPPH, jadi parser
+tidak tahu SPH ini membalas permintaan yang mana. n8n tahu itu dari thread email.
+
+1. n8n mengisi **ID SPPH** di tabel SPH Vendor. SPPH itu harus punya **ID Permintaan**.
+2. n8n memanggil endpoint ini dengan `document_id` (sha256) yang sama dengan balasan `/jobs`.
+3. dol-parser membaca BoQ Permintaan dari SPPH itu, lalu mengisi empat kolom saran di
+   Rincian SPH: *ID Saran BoQ Permintaan*, *Saran BoQ Permintaan*, *Skor Saran*, *Alasan Saran*.
+4. PM memutuskan tautan resmi (*ID BoQ Permintaan*) di tampilan **Tautan Belum Diputuskan**.
+   Setelah itu barisnya ikut terhitung di **Banding Harga Vendor**.
+
+Kode balasan untuk n8n:
+
+| Kode | Arti |
+|---|---|
+| 200 | `{"document_id", "baris", "disarankan", "kosong"}` |
+| 404 | SPH dengan `document_id` itu belum ada di NocoDB |
+| 409 | SPH belum ditautkan ke SPPH yang punya ID Permintaan, atau `NOCODB_PUSH_ENABLED` mati |
+| 502 | NocoDB tidak bisa dihubungi |
+
+Cepat (tanpa OCR/LLM), jadi dipanggil sinkron. Aman dipanggil ulang, misalnya setelah BoQ
+Permintaan diubah atau SPH diproses ulang. Saran lama yang tidak berlaku lagi dikosongkan.
+Tautan yang sudah diputuskan PM tidak pernah disentuh.
+
 ---
 
 ## Rangkaian node di n8n
