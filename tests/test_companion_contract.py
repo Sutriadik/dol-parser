@@ -864,7 +864,7 @@ def test_mutu_pembacaan_dipetakan_ke_pilihan_skema(nilai_docling, pilihan_skema)
 
 @pytest.mark.parametrize("laporan", [None, {}, {"rata_rata": "unspecified"}, "good"])
 def test_tanpa_laporan_mutu_kolomnya_kosong(laporan):
-    """Jalur PaddleOCR dan hasil ekstraksi lama tidak punya laporan mutu: jangan dikarang."""
+    """Hasil ekstraksi lama tidak punya laporan mutu: jangan dikarang."""
     raw = _sample_contract_extraction()
     raw["run_info"]["parse_quality"] = laporan
     payload = map_contract(raw)

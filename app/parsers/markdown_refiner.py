@@ -128,7 +128,7 @@ class MarkdownRefiner:
         Membersihkan dan memoles Markdown hasil parsing menggunakan Qwen 2.5.
 
         Args:
-            markdown_text: Raw/cleaned markdown dari Docling/PaddleOCR
+            markdown_text: Raw/cleaned markdown dari Docling
             force: Jika True, jalankan LLM refiner tanpa memandang tingkat kerusakan OCR
 
         Returns:

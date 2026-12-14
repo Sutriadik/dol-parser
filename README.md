@@ -35,7 +35,7 @@ awal (menit mengetik ulang per SPH, jumlah BAST yang dikembalikan) belum dikumpu
 | Bahasa | Python 3.11 | |
 | API | FastAPI + uvicorn | antrian job asinkron, satu dokumen pada satu waktu |
 | Parsing PDF | Docling, PyMuPDF | PyMuPDF untuk teks native & profiling |
-| OCR | RapidOCR (default) | alternatif: Apple Vision (`mac`), Tesseract, PaddleOCR |
+| OCR | RapidOCR (default) | alternatif: Apple Vision (`mac`), Tesseract |
 | LLM | Qwen 2.5 7B (`qwen2.5:7b`) lewat Ollama | jalan lokal, dokumen tidak keluar dari mesin |
 | Skema ekstraksi | Pydantic v2 | per jenis dokumen, di `app/schemas/` |
 | Skema database | repo `dol-schema`, versi `companion-2026.12.1` | dipasang editable dari folder sebelah |
@@ -257,7 +257,7 @@ menandai kasus ini, jadi harga item dan subtotalnya muncul sebagai `perlu_dicek`
 | Folder | Isi |
 |---|---|
 | `app/ingestion/` | profiling PDF: scan atau teks native, perlu OCR atau tidak |
-| `app/parsers/` | Docling & PaddleOCR, tabel, pembersih teks, render markdown |
+| `app/parsers/` | Docling, tabel, pembersih teks, render markdown |
 | `app/document_ir/` | representasi antara yang seragam untuk semua parser |
 | `app/services/` | klasifikasi dokumen, orkestrasi pipeline, antrian job |
 | `app/extractors/` | prompt & klien Ollama, ekstraktor deterministik (tanggal, angka) |
@@ -287,7 +287,7 @@ make cek-rahasia              # pindai kredensial sebelum push
 OCR_ENGINE=tesseract .venv311/bin/python run.py "dokumen.pdf"
 ```
 
-Pilihan: `rapidocr` (default), `mac`, `tesseract`, `paddle`, `auto`.
+Pilihan: `rapidocr` (default), `mac`, `tesseract`, `auto`.
 Default sengaja `rapidocr`, bukan `mac`: Apple Vision hanya ada di macOS, jadi akurasi
 yang diukur dengannya tidak bisa ditepati server Linux.
 
@@ -295,12 +295,15 @@ Mesin yang jalan selalu mesin yang diminta. Bila mesin itu gagal, pipeline berhe
 pesan galat; tidak ada pengalihan otomatis ke mesin lain. Tesseract tetap dipanggil untuk
 bacaan kedua identifier di halaman scan (lihat di atas), apa pun mesin utamanya. Itu
 verifikasi, bukan cadangan: nilai yang diekstrak tetap dari mesin yang diminta. Tanpa biner
-`tesseract`, langkah itu dilewati dan `run_info.ocr_kedua` menyebutnya. `paddle` memakai jalur parser
-tersendiri (PP-Structure) dan di Mac jauh lebih lambat, jadi hanya jalan bila diminta:
+`tesseract`, langkah itu dilewati dan `run_info.ocr_kedua` menyebutnya. Untuk memakai mesin
+lain pada satu dokumen:
 
 ```bash
-OCR_ENGINE=paddle .venv311/bin/python run.py "dokumen.pdf"
+OCR_ENGINE=tesseract .venv311/bin/python run.py "dokumen.pdf"
 ```
+
+Jalur PaddleOCR dibuang Des 2026: di Mac ~30 detik/halaman dan RAM hingga 11 GB, dan hanya
+pernah dipakai untuk 2 foto eviden. Kodenya ada di riwayat git (`85d7065`).
 
 ### Menambah golden document
 
@@ -353,7 +356,7 @@ berkas yang berbeda dari nama golden dipetakan lewat `_peta.json` di folder itu.
 
 ## Batas yang disengaja
 
-- **Satu dokumen pada satu waktu.** Docling/PaddleOCR/Ollama berebut CPU yang sama.
+- **Satu dokumen pada satu waktu.** Docling/Ollama berebut CPU yang sama.
 - **Status job di memori.** Restart uvicorn menghilangkan job berjalan.
 - **Integritas NocoDB dijaga pengirim.** Tabel yang dibuat lewat API NocoDB tidak punya
   UNIQUE/FK/CHECK; validator dol-schema dan pusher yang menjaganya. Constraint sungguhan

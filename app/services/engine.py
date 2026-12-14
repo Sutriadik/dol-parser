@@ -125,11 +125,10 @@ class DokumenTidakDidukung(ExtractionError):
 
 
 class OpenADEEngine:
-    """Parser & model dimuat lazy: server FastAPI tidak memuat torch/paddle sebelum ada request."""
+    """Parser & model dimuat lazy: server FastAPI tidak memuat torch sebelum ada request."""
 
     def __init__(self):
         self._docling = None
-        self._paddle = None
         self._extractor = None
         self._refiner = None
         self.classifier = DocumentClassifier()
@@ -141,14 +140,6 @@ class OpenADEEngine:
 
             self._docling = DoclingParser()
         return self._docling
-
-    @property
-    def paddle_parser(self):
-        if self._paddle is None:
-            from app.parsers.paddle_parser import PaddleOCRParser
-
-            self._paddle = PaddleOCRParser()
-        return self._paddle
 
     @property
     def extractor(self):
@@ -169,9 +160,8 @@ class OpenADEEngine:
     def release_parser_memory(self) -> int:
         """Bebaskan cache model parser & memori PyTorch sebelum tahap ekstraksi LLM."""
         released = 0
-        for parser in (self._docling, self._paddle):
-            if parser is not None and hasattr(parser, "release_memory"):
-                released += parser.release_memory() or 0
+        if self._docling is not None and hasattr(self._docling, "release_memory"):
+            released += self._docling.release_memory() or 0
         released += release_header_ocr_memory()
         gc.collect()
         torch = sys.modules.get("torch")
@@ -208,13 +198,13 @@ class OpenADEEngine:
             engine.parse(pdf, ocr="rapidocr")   # default, lintas platform
             engine.parse(pdf, ocr="mac")        # Apple Vision, hanya macOS
             engine.parse(pdf, ocr="tesseract")  # Tesseract CLI
-            engine.parse(pdf, ocr="paddle")     # PaddleOCR (jalur parser terpisah)
 
-        Tiga nilai pertama berjalan di atas Docling (layout + TableFormer tetap dipakai);
-        "paddle" memakai jalur PP-Structure tersendiri.
+        Semuanya berjalan di atas Docling (layout + TableFormer tetap dipakai). Jalur
+        PaddleOCR dibuang Des 2026 (riwayat git 85d7065): di Mac ~30 detik/halaman dan RAM
+        hingga 11 GB, dan hanya pernah dipakai untuk 2 foto eviden.
 
         Mesin yang jalan SELALU mesin yang diminta. Dulu galat Docling apa pun -- termasuk
-        nama mesin yang salah ketik -- diam-diam dialihkan ke PaddleOCR, jadi hasilnya bisa
+        nama mesin yang salah ketik -- diam-diam dialihkan ke mesin lain, jadi hasilnya bisa
         datang dari mesin lain tanpa ada yang tahu. Sekarang galat itu dilempar; untuk
         mencoba mesin lain, minta terang-terangan lewat `ocr=`.
         """
@@ -254,20 +244,17 @@ class OpenADEEngine:
                     + ("; dibuang sebelum parsing" if dibuang else "; tidak bisa dipisahkan")
                 )
 
-            if selected == "paddle":
-                parsed = self.paddle_parser.parse(parse_path, max_pages=max_pages)
-            else:
-                # "auto" dari pemanggil berarti "terserah server": Docling membaca OCR_ENGINE.
-                docling_ocr = None if selected == "auto" else selected
-                try:
-                    parsed = self.docling_parser.parse(
-                        parse_path, do_ocr=needs_ocr, max_pages=max_pages, ocr_engine=docling_ocr
-                    )
-                except Exception as e:
-                    raise ParsingError(
-                        f"Docling gagal membaca {path.name} (ocr={selected}): {e}. "
-                        'Mesin lain tidak dicoba otomatis; minta lewat ocr= (mis. "paddle").'
-                    ) from e
+            # "auto" dari pemanggil berarti "terserah server": Docling membaca OCR_ENGINE.
+            docling_ocr = None if selected == "auto" else selected
+            try:
+                parsed = self.docling_parser.parse(
+                    parse_path, do_ocr=needs_ocr, max_pages=max_pages, ocr_engine=docling_ocr
+                )
+            except Exception as e:
+                raise ParsingError(
+                    f"Docling gagal membaca {path.name} (ocr={selected}): {e}. "
+                    'Mesin lain tidak dicoba otomatis; minta lewat ocr= (mis. "tesseract").'
+                ) from e
         parsed.metadata.teks_tersembunyi = hidden
         parsed.metadata.teks_tersembunyi_dibuang = dibuang
 
@@ -305,7 +292,7 @@ class OpenADEEngine:
             raise ParsingError(
                 f"Teks hasil parsing terlalu sedikit ({real_chars} karakter untuk {pages} halaman, "
                 f"engine {parsed.metadata.parser_engine}). Ekstraksi LLM dibatalkan. "
-                f"Cek kualitas scan, atau coba mesin OCR lain lewat ocr= (mac, tesseract, paddle)."
+                f"Cek kualitas scan, atau coba mesin OCR lain lewat ocr= (mac, tesseract)."
             )
 
     # stage 2: extract
@@ -424,7 +411,7 @@ class OpenADEEngine:
         max_pages: int = None,
         ocr: str | None = None,
     ) -> dict[str, Any]:
-        """`ocr`: rapidocr | mac | tesseract | paddle | auto (lihat self.parse)."""
+        """`ocr`: rapidocr | mac | tesseract | auto (lihat self.parse)."""
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         timings: dict[str, float] = {}
         t0 = time.time()

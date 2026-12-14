@@ -4,7 +4,6 @@ import sys
 from types import SimpleNamespace
 
 from app.parsers.docling_parser import DoclingParser
-from app.parsers.paddle_parser import PaddleOCRParser
 from app.schemas.common import (
     DocumentStructure,
     LandingAIParsedResponse,
@@ -25,29 +24,12 @@ def test_docling_release_memory_mengosongkan_cache_converter():
     assert parser.release_memory() == 0
 
 
-def test_paddle_release_memory_mereset_engine_dan_mengabaikan_false(monkeypatch):
-    monkeypatch.setattr(PaddleOCRParser, "_ocr_engine", object())
-    monkeypatch.setattr(PaddleOCRParser, "_layout_parser", object())
-
-    assert PaddleOCRParser.release_memory() == 2
-    assert PaddleOCRParser._ocr_engine is None
-    assert PaddleOCRParser._layout_parser is None
-    assert PaddleOCRParser.release_memory() == 0
-
-    monkeypatch.setattr(PaddleOCRParser, "_ocr_engine", object())
-    monkeypatch.setattr(PaddleOCRParser, "_layout_parser", False)
-    assert PaddleOCRParser.release_memory() == 1
-    assert PaddleOCRParser._ocr_engine is None
-    assert PaddleOCRParser._layout_parser is False
-
-
 def test_engine_release_parser_memory_aman_tanpa_torch_dan_mock_parsial(monkeypatch):
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     eng = OpenADEEngine()
     parser_docling = DoclingParser()
     parser_docling._converters[(True, "rapidocr")] = object()
     eng._docling = parser_docling
-    eng._paddle = SimpleNamespace(parse=lambda *a, **kw: None)  # tidak punya release_memory
 
     assert eng.release_parser_memory() == 1
     assert "torch" not in sys.modules

@@ -1,7 +1,7 @@
 """
 Open ADE: pembersihan teks hasil OCR
 
-Membersihkan output OCR (PaddleOCR/Docling) sebelum dikirim ke LLM dan sebelum disimpan ke
+Membersihkan output OCR (Docling) sebelum dikirim ke LLM dan sebelum disimpan ke
 *.parse.md.
 Membereskan salah baca karakter OCR, kata yang menempel, dan perataan kolom tabel. Salah
 ketik penulis dokumen dibiarkan apa adanya.
@@ -761,20 +761,3 @@ def clean_ocr_text(text: str) -> str:
     text = reformat_markdown_tables_in_text(text)
 
     return text
-
-
-def clean_ocr_line(line_text: str) -> str:
-    """
-    Versi ringan untuk membersihkan satu baris OCR (per-line cleaning).
-    Digunakan di PaddleOCR parser sebelum merge.
-    """
-    if not line_text:
-        return line_text
-
-    line_text = strip_invisible_and_control_chars(line_text)
-    line_text = fix_common_ocr_typos(line_text)
-    line_text = fix_missing_spaces(line_text)
-    line_text = fix_entity_and_legal_spacing(line_text)
-    line_text = re.sub(r"\s+", " ", line_text).strip()
-
-    return line_text

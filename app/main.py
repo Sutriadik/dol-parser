@@ -31,9 +31,7 @@ tags_metadata = [
     },
     {
         "name": "Document Parsing",
-        "description": (
-            "Ekstraksi layout, reading order, struktur tabel, dan Markdown (Docling / PaddleOCR)."
-        ),
+        "description": ("Ekstraksi layout, reading order, struktur tabel, dan Markdown (Docling)."),
     },
     {
         "name": "Document Extraction",
@@ -172,7 +170,7 @@ def _cek_callback_url(url: str | None) -> None:
 
 
 # Engine memuat model secara lazy. Lock memastikan satu dokumen diproses dalam satu waktu:
-# Docling/Paddle/Ollama lokal tidak aman dan tidak lebih cepat bila dipanggil paralel di satu mesin.
+# Docling/Ollama lokal tidak aman dan tidak lebih cepat bila dipanggil paralel di satu mesin.
 engine = OpenADEEngine()
 _engine_lock = threading.Lock()
 ALLOWED_SUFFIXES = {".pdf", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
@@ -315,7 +313,7 @@ def get_system_info():
         },
         "parser_config": {
             "ocr_engine_default": config.OCR_ENGINE,
-            "ocr_engine_choices": ["rapidocr", "mac", "tesseract", "paddle", "auto"],
+            "ocr_engine_choices": ["rapidocr", "mac", "tesseract", "auto"],
             "ocr_lang": config.OCR_LANG,
             "default_dpi": config.DEFAULT_DPI,
             "scanned_char_threshold": config.SCANNED_CHAR_THRESHOLD,
@@ -335,14 +333,14 @@ def get_system_info():
     tags=["Document Parsing"],
     summary="Parse dokumen ke format LandingAI Compatible Markdown & JSON IR",
     description="Mengekstrak layout, tabel, dan struktur teks dari file PDF/DOCX/Gambar "
-    "menggunakan Docling / PaddleOCR.",
+    "menggunakan Docling.",
 )
 def parse_document_endpoint(
     file: UploadFile = File(..., description="File PDF/DOCX/Gambar dokumen yang ingin diproses"),
     max_pages: int = Form(None, description="Batas maksimal halaman (opsional)"),
     ocr: str = Form(
         None,
-        description="Mesin OCR: 'rapidocr' (default), 'mac', 'tesseract', atau 'paddle'",
+        description="Mesin OCR: 'rapidocr' (default), 'mac', atau 'tesseract'",
     ),
 ):
     with _berkas_unggahan(file) as temp_path, _engine_lock:
@@ -456,7 +454,7 @@ def process_full_endpoint(
     max_pages: int = Form(None, description="Batas maksimal halaman (opsional)"),
     ocr: str = Form(
         None,
-        description="Mesin OCR: 'rapidocr' (default), 'mac', 'tesseract', atau 'paddle'",
+        description="Mesin OCR: 'rapidocr' (default), 'mac', atau 'tesseract'",
     ),
     push_to_nocodb: bool = Form(
         False,
@@ -577,9 +575,7 @@ def submit_job_endpoint(
     file: UploadFile = File(..., description="File PDF/DOCX/Gambar yang ingin diproses"),
     doc_type: str = Form("auto", description="Tipe dokumen: 'auto', 'contract', atau 'sph'"),
     max_pages: int = Form(None, description="Batas maksimal halaman (opsional)"),
-    ocr: str = Form(
-        None, description="Mesin OCR: 'rapidocr' (default), 'mac', 'tesseract', 'paddle'"
-    ),
+    ocr: str = Form(None, description="Mesin OCR: 'rapidocr' (default), 'mac', 'tesseract'"),
     callback_url: str = Form(
         None, description="URL webhook n8n. Hasil lengkap di-POST ke sini saat selesai."
     ),

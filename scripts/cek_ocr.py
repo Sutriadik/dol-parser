@@ -57,24 +57,6 @@ def cek_tesseract() -> tuple[bool, str]:
         return False, f"gagal dijalankan: {e}"
 
 
-def cek_paddle() -> tuple[bool, str]:
-    if not _ada_modul("paddle"):
-        return False, "paddlepaddle belum terpasang"
-    try:
-        import paddle
-
-        pakai_gpu = paddle.device.is_compiled_with_cuda()
-        jumlah = paddle.device.cuda.device_count() if pakai_gpu else 0
-        if pakai_gpu and jumlah:
-            nama = paddle.device.cuda.get_device_name(0)
-            return True, f"v{_versi('paddlepaddle-gpu')} CUDA aktif, {jumlah}x {nama}"
-        if pakai_gpu:
-            return True, "wheel GPU terpasang TAPI tidak ada GPU terdeteksi, jadi memakai CPU"
-        return True, f"v{_versi('paddlepaddle')} CPU saja (wheel non-GPU)"
-    except Exception as e:
-        return False, f"gagal diperiksa: {e}"
-
-
 def main() -> int:
     print(f"Platform : {platform.system()} {platform.release()} ({platform.machine()})")
     print(f"Python   : {sys.version.split()[0]}\n")
@@ -87,7 +69,6 @@ def main() -> int:
             else "rapidocr-onnxruntime belum terpasang",
         ),
         "tesseract": cek_tesseract(),
-        "paddle": cek_paddle(),
         "mac       (Apple Vision)": (
             sys.platform == "darwin" and _ada_modul("ocrmac"),
             "siap"

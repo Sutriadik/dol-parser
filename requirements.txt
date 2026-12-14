@@ -14,11 +14,8 @@ rapidocr-onnxruntime>=1.4.0      # default; ONNX, CPU, lintas platform
 # Linux/Windows tidak gagal gara-gara paket yang memang tidak ada di sana.
 ocrmac>=1.0.0; sys_platform == "darwin"
 
-# PaddleOCR. CATATAN untuk mesin ber-GPU NVIDIA: ganti `paddlepaddle` di bawah
-# dengan `paddlepaddle-gpu` versi yang cocok dengan CUDA Anda (lihat kepala
-# Dockerfile). Wheel CPU dan GPU tidak boleh terpasang bersamaan.
-paddleocr>=2.7.0,<3.0
-paddlepaddle>=2.5.0
+# PaddleOCR dibuang Des 2026 (riwayat git 85d7065): ~2 GB, ~30 detik/halaman di Mac,
+# dan jalurnya hanya pernah dipakai untuk 2 foto eviden.
 
 # Tesseract TIDAK ada paketnya di sini: yang dipakai biner `tesseract` sistem
 # (Docling memanggilnya lewat CLI). Di Debian/Ubuntu: tesseract-ocr tesseract-ocr-ind.

@@ -22,7 +22,7 @@ dihitung dari sha256 isi berkas. Jadi n8n bisa langsung memakainya sebagai kunci
 mengirim PDF yang sama dua kali menghasilkan `document_id` yang sama, dan push NocoDB-nya
 menjadi UPDATE, bukan baris kembar.
 
-**Satu worker, sengaja.** Docling/PaddleOCR/Ollama lokal tidak lebih cepat bila dipanggil
+**Satu worker, sengaja.** Docling/Ollama lokal tidak lebih cepat bila dipanggil
 paralel di satu mesin -- mereka berebut CPU yang sama dan justru saling memperlambat. Antrian
 membuat perilaku itu eksplisit dan terukur (`queue_position`), bukan tersembunyi di balik lock
 yang membuat n8n menunggu tanpa tahu sedang menunggu apa.

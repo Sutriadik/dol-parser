@@ -64,14 +64,14 @@ class ParseMetadata(BaseModel):
     range_units: str = "unicode_codepoints"
     duration_ms: int = 0
     is_scanned: bool = False
-    parser_engine: str = "docling+paddleocr"
+    parser_engine: str = "ibm-docling"
     # Halaman yang teksnya terbaca parser tapi tidak sampai ke markdown akhir:
     # [{"halaman": 13, "cakupan": 0.71, "contoh": ["pendampingan", ...]}]. Kosong = utuh.
     # Tidak mendeteksi baris yang sudah dibuang di dalam OCR (skor di bawah ambang).
     teks_hilang: list[dict[str, Any]] = []
     # Laporan mutu konversi dari mesin pembaca (Docling `ConversionResult.confidence`):
     # {"rata_rata": "good", "terendah": "fair", "skor_layout": .., "skor_ocr": .., "skor_teks": ..}.
-    # None = mesin tidak melaporkannya (jalur PaddleOCR, atau Docling sebelum 2.34).
+    # None = mesin tidak melaporkannya (Docling sebelum 2.34).
     mutu_pembacaan: dict[str, Any] | None = None
     # Teks di lapisan PDF yang tidak tergambar di halaman (app/ingestion/profiler.py):
     # [{"page": 1, "bbox": [x0, y0, x1, y1], "text": "PPN 11%"}], bbox dalam poin PDF.

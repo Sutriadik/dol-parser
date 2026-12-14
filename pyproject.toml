@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 # Dependencies INTI saja -- mesin OCR berat sengaja dipindah ke optional-extras di bawah
-# supaya instalasi dasar tidak menarik torch/paddle (~2 GB).
+# supaya instalasi dasar tetap ringan.
 #
 # Daftar ini dan requirements.txt harus tetap sejalan. requirements.txt tetap jadi rujukan
 # operasional (memuat catatan per paket dan penanda platform); yang di sini adalah
@@ -45,10 +45,6 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6.0",
     "jsonschema>=4.0",
-]
-paddle = [
-    "paddleocr>=2.7.0,<3.0",
-    "paddlepaddle>=2.5.0",
 ]
 
 # [project.scripts] sengaja TIDAK didefinisikan. `app.main:app` adalah instance FastAPI,

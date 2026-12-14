@@ -1,12 +1,9 @@
 """
 Open ADE: Aturan tunggal "tipe blok -> Markdown", dipakai SEMUA parser.
 
-Sebelumnya aturan ini hanya ada di docling_parser.py, sedangkan jalur PaddleOCR
-(layout_parser.regions_to_markdown) punya perender sendiri yang lebih tua. Akibatnya
-keluaran PaddleOCR tidak punya isian formulir bertanda, footer bertanda, maupun judul
-yang konsisten -- padahal permintaannya jelas: markdown harus membedakan footer, judul
-section, tabel, paragraf, dan isian formulir, apa pun mesin OCR-nya. Dua perender untuk
-satu format pasti lama-lama berbeda, jadi aturannya dipindah ke sini dan dipakai bersama.
+Markdown harus membedakan footer, judul section, tabel, paragraf, dan isian formulir, apa
+pun mesin OCR-nya. Aturan ini dulu dipisah dari docling_parser.py supaya bisa dipakai juga
+oleh jalur PaddleOCR (dibuang Des 2026); kini hanya docling_parser yang memakainya.
 """
 
 import re

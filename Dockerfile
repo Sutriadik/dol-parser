@@ -6,25 +6,19 @@
 #   CPU:
 #     docker build -t openade:cpu --build-context dol-schema=../dol-schema .
 #
-#   GPU NVIDIA (PaddlePaddle tidak punya backend Metal, jadi hanya di sini ia memakai GPU).
-#   Ambil nama image & perintah wheel yang TEPAT dari halaman instalasi resmi PaddlePaddle --
-#   versi CUDA berubah-ubah, jadi sengaja tidak dipatok di sini:
+#   GPU NVIDIA (torch milik Docling memakai CUDA bila tersedia). Ambil nama image yang
+#   cocok dengan driver dari katalog nvidia/cuda; sengaja tidak dipatok di sini:
 #     docker build -t openade:gpu --build-context dol-schema=../dol-schema \
-#       --build-arg BASE_IMAGE=nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04 \
-#       --build-arg PADDLE_PKG=paddlepaddle-gpu \
-#       --build-arg PADDLE_INDEX=https://www.paddlepaddle.org.cn/packages/stable/cu126/ .
+#       --build-arg BASE_IMAGE=nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04 .
 ARG BASE_IMAGE=python:3.11-slim
 FROM ${BASE_IMAGE}
-
-ARG PADDLE_PKG=paddlepaddle
-ARG PADDLE_INDEX=
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     DEBIAN_FRONTEND=noninteractive
 
-# libgl1 + libglib2.0-0 : dibutuhkan OpenCV (dipakai PaddleOCR & RapidOCR).
-# libgomp1             : runtime OpenMP untuk onnxruntime/paddle.
+# libgl1 + libglib2.0-0 : dibutuhkan OpenCV (dipakai RapidOCR).
+# libgomp1             : runtime OpenMP untuk onnxruntime.
 # tesseract-ocr-ind    : Tesseract dipanggil sebagai BINER lewat CLI, bukan paket pip,
 #                        jadi bahasanya harus dipasang di level sistem. Tanpa paket
 #                        'ind' teks Indonesia berimbuhan banyak yang salah baca.
@@ -40,20 +34,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # requirements disalin duluan supaya layer pip tidak ikut terbangun ulang tiap kali
-# kode berubah -- instalasi torch/paddle di sini memakan waktu paling lama.
+# kode berubah -- instalasi torch di sini memakan waktu paling lama.
 COPY requirements.txt .
 
-# paddlepaddle dari requirements dilepas dulu, lalu dipasang sesuai varian yang diminta.
-# Wheel CPU dan GPU tidak boleh terpasang bersamaan: yang belakangan menang diam-diam
-# dan hasilnya sulit dilacak.
-RUN sed -i '/^paddlepaddle/d' requirements.txt \
-    && python3 -m pip install --upgrade pip \
-    && python3 -m pip install -r requirements.txt \
-    && if [ -n "$PADDLE_INDEX" ]; then \
-           python3 -m pip install "$PADDLE_PKG" -i "$PADDLE_INDEX"; \
-       else \
-           python3 -m pip install "$PADDLE_PKG"; \
-       fi
+RUN python3 -m pip install --upgrade pip \
+    && python3 -m pip install -r requirements.txt
 
 # Skema data bersama (dol-schema). Tanpa ini app/companion dan API gagal di-import.
 COPY --from=dol-schema . /opt/dol-schema
@@ -63,10 +48,9 @@ RUN python3 -m pip install /opt/dol-schema
 # image); di docker-compose.yml folder itu dipasang sebagai bind mount read-only.
 COPY . .
 
-# Model OCR (RapidOCR/Paddle) diunduh saat pertama dipakai. Folder-folder ini
+# Model OCR (RapidOCR) dan Docling diunduh saat pertama dipakai. Folder-folder ini
 # dijadikan volume di docker-compose.yml supaya unduhan itu tidak terulang tiap build.
-ENV PADDLE_PDX_CACHE_HOME=/models/paddle \
-    HF_HOME=/models/hf \
+ENV HF_HOME=/models/hf \
     OCR_ENGINE=rapidocr \
     LOG_LEVEL=INFO
 

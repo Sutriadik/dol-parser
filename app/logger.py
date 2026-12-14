@@ -37,7 +37,7 @@ def setup_logger(name: str = "open_ade", level: str | None = None) -> logging.Lo
     )
     handler.setFormatter(formatter)
     logger.addHandler(handler)
-    # Paddle memasang handler di root logger; tanpa ini setiap log tercetak dua kali.
+    # Pustaka pihak ketiga bisa memasang handler di root logger; tanpa ini log tercetak dua kali.
     logger.propagate = False
 
     return logger

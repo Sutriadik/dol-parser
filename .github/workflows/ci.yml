@@ -4,7 +4,7 @@
 # bawah adalah jaring pengaman yang tidak bergantung pada seseorang ingat menjalankan
 # `make cek-rahasia` sebelum push.
 #
-# Mesin OCR (docling/torch/paddle, ~2 GB) TIDAK dipasang di sini: memasangnya membuat CI
+# Mesin OCR (docling/torch, ~2 GB) TIDAK dipasang di sini: memasangnya membuat CI
 # berjalan belasan menit. Konsekuensinya 8 tes yang memanggil Docling sungguhan akan
 # DILEWATI -- ditandai `skipped` di laporan, bukan dianggap lulus. Jalankan `make test`
 # lokal dengan dependensi penuh sebelum merge perubahan pada app/parsers/.

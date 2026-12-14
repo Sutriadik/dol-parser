@@ -908,10 +908,9 @@ def test_classifier_detects_spmk_as_contract_family():
     assert doc_type == "contract" and conf >= 0.95
 
 
-# Pemilihan mesin OCR di engine.parse. PaddleOCR adalah PILIHAN, bukan cadangan: dulu galat
-# Docling apa pun -- termasuk nama mesin yang salah ketik -- diam-diam dialihkan ke
-# PaddleOCR, sehingga hasilnya datang dari mesin yang tidak diminta (dan di Mac memakan
-# ~30 detik per halaman).
+# Pemilihan mesin OCR di engine.parse. Dulu galat Docling apa pun -- termasuk nama mesin yang
+# salah ketik -- diam-diam dialihkan ke PaddleOCR, sehingga hasilnya datang dari mesin yang
+# tidak diminta. Jalur PaddleOCR kini dibuang (Des 2026); yang dijaga: tidak ada pengalihan.
 
 
 class _ParserTiruan:
@@ -935,7 +934,7 @@ class _ParserTiruan:
 
 @pytest.fixture
 def engine_bertiruan(tmp_path, monkeypatch):
-    """-> (engine, path_pdf, docling_tiruan, paddle_tiruan), tanpa OCR atau LLM sungguhan."""
+    """-> (engine, path_pdf, docling_tiruan), tanpa OCR atau LLM sungguhan."""
     from app.services import engine as modul
 
     def _buat(docling_galat: Exception | None = None):
@@ -944,48 +943,37 @@ def engine_bertiruan(tmp_path, monkeypatch):
         pdf.write_bytes(b"%PDF-1.4")
         mesin = modul.OpenADEEngine()
         mesin._docling = _ParserTiruan("docling", docling_galat)
-        mesin._paddle = _ParserTiruan("paddle")
-        return mesin, str(pdf), mesin._docling, mesin._paddle
         return mesin, str(pdf), mesin._docling
 
     return _buat
 
 
-def test_docling_gagal_tidak_dialihkan_diam_diam_ke_paddle(engine_bertiruan):
+def test_docling_gagal_dilempar_bukan_dialihkan_ke_mesin_lain(engine_bertiruan):
     from app.services.engine import ParsingError
 
-    mesin, pdf, _docling, paddle = engine_bertiruan(RuntimeError("OCR_ENGINE='mac' tidak bisa"))
+    mesin, pdf, docling = engine_bertiruan(RuntimeError("OCR_ENGINE='mac' tidak bisa"))
     with pytest.raises(ParsingError, match="tidak bisa"):
         mesin.parse(pdf, ocr="mac")
-    assert paddle.panggilan == []
+    assert len(docling.panggilan) == 1
 
 
-def test_ocr_paddle_eksplisit_memakai_parser_paddle(engine_bertiruan):
-    mesin, pdf, docling, paddle = engine_bertiruan()
-    assert mesin.parse(pdf, ocr="paddle").metadata.parser_engine == "paddle"
-    assert len(paddle.panggilan) == 1 and docling.panggilan == []
+def test_mesin_paddle_sudah_dibuang_dan_ditolak_dengan_pilihan_yang_ada():
+    from app.parsers.docling_parser import _resolve_ocr_engine
 
-
-def test_env_ocr_engine_paddle_memilih_paddle(engine_bertiruan, monkeypatch):
-    from app.services import engine as modul
-
-    mesin, pdf, docling, paddle = engine_bertiruan()
-    monkeypatch.setattr(modul.config, "OCR_ENGINE", "paddle")
-    assert mesin.parse(pdf).metadata.parser_engine == "paddle"
-    assert docling.panggilan == []
+    with pytest.raises(Exception, match="tidak dikenal.*rapidocr"):
+        _resolve_ocr_engine("paddle")
 
 
 @pytest.mark.parametrize("diminta,diteruskan", [("mac", "mac"), ("RapidOCR", "rapidocr")])
-def test_mesin_selain_paddle_diteruskan_ke_docling(engine_bertiruan, diminta, diteruskan):
-    mesin, pdf, docling, paddle = engine_bertiruan()
+def test_mesin_diteruskan_ke_docling(engine_bertiruan, diminta, diteruskan):
+    mesin, pdf, docling = engine_bertiruan()
     mesin.parse(pdf, ocr=diminta)
     assert docling.panggilan[0]["ocr_engine"] == diteruskan
-    assert paddle.panggilan == []
 
 
 def test_ocr_auto_memakai_mesin_bawaan_server(engine_bertiruan):
     """ocr="auto" dari pemanggil API = "terserah server": Docling membaca config.OCR_ENGINE."""
-    mesin, pdf, docling, _paddle = engine_bertiruan()
+    mesin, pdf, docling = engine_bertiruan()
     mesin.parse(pdf, ocr="auto")
     assert docling.panggilan[0]["ocr_engine"] is None
 

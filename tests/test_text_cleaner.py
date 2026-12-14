@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.parsers.text_cleaner import (
     clean_footer_noise,
-    clean_ocr_line,
     clean_ocr_text,
     fix_common_ocr_typos,
     fix_missing_spaces,
@@ -206,21 +205,6 @@ class TestCleanOCRText:
         result = clean_ocr_text(clean)
         # Should not significantly alter already clean text
         assert "123/ABC11/ABC-SET/2026" in result
-
-
-class TestCleanOCRLine:
-    def test_single_line(self):
-        dirty = "Nom0r : 123/ABC11/ABC-SET/2026"
-        result = clean_ocr_line(dirty)
-        assert "Nomor" in result
-
-    def test_whitespace_collapse(self):
-        result = clean_ocr_line("hello   world   test")
-        assert result == "hello world test"
-
-    def test_empty_string(self):
-        assert clean_ocr_line("") == ""
-        assert clean_ocr_line(None) is None
 
 
 class TestStripInvisibleAndControlChars:

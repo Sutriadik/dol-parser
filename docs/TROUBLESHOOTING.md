@@ -156,10 +156,11 @@ Kadang juga dalam versi Indonesia: `Tidak bisa terhubung ke Ollama di http://127
 
 ## 3. Lingkungan Python & editor
 
-### `No module named 'paddle'` / `No module named 'dol_schema'` / versi Python salah
+### `No module named 'fastapi'` / `No module named 'dol_schema'` / versi Python salah
 
 - **Penyebab:** perintah `python3` di Mac ini menunjuk ke Python 3.14 sistem, bukan
-  lingkungan proyek. Paddle belum mendukung 3.14.
+  lingkungan proyek. Garis merah "Cannot find module" di editor punya sebab yang sama:
+  editor memakai interpreter sistem. Pilih `.venv311/bin/python` sebagai interpreter editor.
 - **Perbaikan:** selalu pakai `.venv311/bin/python`, bukan `python3`.
 
 ### `bad interpreter: …/buildAParser/.venv311/bin/python3.11` saat menjalankan `pytest`
@@ -215,7 +216,7 @@ Kadang juga dalam versi Indonesia: `Tidak bisa terhubung ke Ollama di http://127
   biner belum terpasang), atau Docling gagal membuka berkasnya. Bagian setelah titik dua
   adalah galat aslinya.
 - **Perbaikan:** betulkan nilai `OCR_ENGINE` / `ocr=`, atau minta mesin lain terang-terangan,
-  mis. `OCR_ENGINE=paddle .venv311/bin/python run.py "dokumen.pdf"`. Sistem sengaja tidak
+  mis. `OCR_ENGINE=tesseract .venv311/bin/python run.py "dokumen.pdf"`. Sistem sengaja tidak
   beralih mesin sendiri: hasil dari mesin yang tidak diminta sulit dilacak.
 
 ### Validasi `fail` padahal nilainya terlihat benar
@@ -314,7 +315,7 @@ Normal di MacBook Air M4 dengan RapidOCR: 1,5–6 menit per dokumen, sebagian be
 
 | Penyebab | Perbaikan |
 |---|---|
-| Mesin OCR `paddle` | jangan dipakai di Mac: ~30 detik/halaman, RAM hingga 11 GB. Pakai `rapidocr` (default) atau `mac` |
+| Mesin OCR `paddle` | sudah dibuang (Des 2026). Pakai `rapidocr` (default) atau `mac` |
 | RAM penuh (Ollama ±5,5 GB + Docker + browser) | tutup aplikasi lain; memori 16 GB cepat habis |
 | Ollama baru dinyalakan | panggilan pertama memuat model; dokumen kedua lebih cepat |
 

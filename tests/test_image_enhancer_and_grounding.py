@@ -1,72 +1,11 @@
 """
-Unit Tests untuk Image Quality Enhancement Layer & Smooth Grounding Confidence Scoring
+Skor kecocokan grounding (app/evidence/matcher.calculate_match_confidence).
+
+Tes perbaikan citra (image_enhancer) dibuang Des 2026 bersama jalur PaddleOCR; kodenya ada di
+riwayat git (85d7065).
 """
 
-import cv2
-import numpy as np
-
-# calculate_match_confidence dipakai langsung dari rumah aslinya. Dulu di-import lewat
-# app.services.grounding_linker -- shim kompatibilitas yang sudah dihapus karena pipeline
-# memakai app.evidence.locator/matcher secara langsung.
 from app.evidence.matcher import calculate_match_confidence
-from app.parsers.image_enhancer import (
-    deskew_image,
-    enhance_contrast_and_lighting,
-    preprocess_image_for_ocr,
-    sharpen_and_denoise,
-)
-
-# 1. Image Quality Enhancement Tests
-
-
-def test_deskew_image():
-    # Create an image and rotate by 5 degrees
-    img = np.ones((400, 500, 3), dtype=np.uint8) * 255
-    cv2.putText(
-        img, "DOKUMEN PENGADAAN KONTRAK", (50, 200), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2
-    )
-
-    # Explicit deskew rotation
-    deskewed = deskew_image(img, angle=5.0)
-    assert deskewed is not None
-    assert deskewed.shape[0] >= 400
-    assert deskewed.shape[1] >= 500
-
-
-def test_enhance_contrast_and_lighting():
-    # Create image with artificial shadow / gradient
-    img = np.ones((200, 300, 3), dtype=np.uint8) * 200
-    # Add dark gradient
-    for y in range(200):
-        img[y, :, :] = int(100 + (y / 200) * 100)
-    cv2.putText(img, "PENGADAAN HARDWARE", (30, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
-
-    enhanced = enhance_contrast_and_lighting(img)
-    assert enhanced is not None
-    assert enhanced.shape == img.shape
-    # Contrast should be maintained or boosted
-    assert np.std(enhanced) > 20.0
-
-
-def test_sharpen_and_denoise():
-    img = np.ones((100, 200, 3), dtype=np.uint8) * 240
-    cv2.putText(img, "Rp 130.200.000", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
-
-    sharpened = sharpen_and_denoise(img)
-    assert sharpened is not None
-    assert sharpened.shape == img.shape
-
-
-def test_preprocess_image_for_ocr():
-    img = np.ones((200, 300, 3), dtype=np.uint8) * 255
-    cv2.putText(
-        img, "PT BHAKTI UNGGUL TEKNOVASI", (20, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2
-    )
-
-    processed = preprocess_image_for_ocr(img)
-    assert processed is not None
-    assert processed.shape[2] == 3
-
 
 # 2. Smooth Grounding Confidence Scoring Tests
 
