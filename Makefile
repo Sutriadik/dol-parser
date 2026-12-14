@@ -19,7 +19,7 @@ DOC_TYPE ?= auto
 LOAD_ENV := set -a; [ ! -f .env ] || . ./.env; set +a;
 
 .DEFAULT_GOAL := bantuan
-.PHONY: bantuan pasang pasang-dev test test-cepat eval serve dok buat-base buat-tampilan \
+.PHONY: bantuan pasang pasang-dev test test-cepat eval eval-holdout serve dok buat-base buat-tampilan \
 	cek-nocodb cek-skema \
 	cek-ocr cek-rahasia rapi cek-gaya uji-jobs bersih
 
@@ -56,6 +56,9 @@ test-cepat:  ## Jalankan tes, berhenti pada kegagalan pertama
 
 eval:  ## Ukur akurasi terhadap eval/golden/
 	$(PY) -m eval.run_eval
+
+eval-holdout:  ## Ukur akurasi terhadap eval/golden/holdout/ (tidak dipakai menyetel)
+	$(PY) -m eval.run_eval --golden-dir eval/golden/holdout
 
 buat-base:  ## Buat base NocoDB (relasi sebagai Link) untuk dol-schema terpasang [JUDUL=...]
 	@$(LOAD_ENV) $(PY) scripts/nocodb_setup.py --create-base $(if $(JUDUL),"$(JUDUL)")
