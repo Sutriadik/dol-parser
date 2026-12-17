@@ -69,3 +69,28 @@ def test_process_all_invalid_file_extension():
     )
     assert response.status_code == 400
     assert "Format tidak didukung" in response.json()["detail"]
+
+
+def test_panduan_n8n_menyebut_semua_endpoint_dan_parameter_integrasi():
+    """docs/INTEGRASI_N8N.md adalah kontrak yang dibaca RPA; ia tidak boleh tertinggal dari kode.
+
+    Pernah terjadi (Des 2026): `push_to_nocodb` dan endpoint saran-tautan sudah ada di kode
+    tapi belum disebut di dokumen teknis. Tes ini menjaga panduan n8n: setiap endpoint
+    bertanda "Integrasi n8n" dan setiap parameternya (form maupun query) harus disebut.
+    """
+    from pathlib import Path
+
+    panduan = (Path(__file__).resolve().parent.parent / "docs" / "INTEGRASI_N8N.md").read_text(
+        encoding="utf-8"
+    )
+    hilang = []
+    for route in app.routes:
+        if "Integrasi n8n" not in (getattr(route, "tags", None) or []):
+            continue
+        if route.path not in panduan:
+            hilang.append(f"endpoint {route.path}")
+        dep = route.dependant
+        for p in [*dep.body_params, *dep.query_params]:
+            if f"`{p.name}`" not in panduan and f"{p.name}=" not in panduan:
+                hilang.append(f"parameter {p.name} ({route.path})")
+    assert not hilang, "Belum disebut di docs/INTEGRASI_N8N.md: " + ", ".join(hilang)

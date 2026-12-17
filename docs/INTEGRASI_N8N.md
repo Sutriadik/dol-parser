@@ -94,6 +94,9 @@ polling**: hasil memuat markdown penuh dan seluruh evidence, bisa puluhan MB.
 
 Untuk tahu berkas ini sudah pernah atau sedang diproses, sebelum mengirim ulang.
 
+Tanpa `document_id`, endpoint ini mengembalikan ringkasan antrian (`stats`) dan job terbaru;
+`limit` membatasi jumlahnya (bawaan 50). `limit` diabaikan bila `document_id` diisi.
+
 ### `POST /api/v1/sph/{document_id}/saran-tautan`: saran price matching
 
 Serah terima RPA → AI sesudah SPH masuk NocoDB. Vendor jarang menulis nomor SPPH, jadi parser
@@ -267,7 +270,7 @@ riwayat git dol-parser, commit `034fb47`, berkas `app/companion/generator.py`.
 
 ## Batas yang perlu diketahui
 
-- **Satu dokumen pada satu waktu, sengaja.** Docling/PaddleOCR/Ollama lokal berebut CPU
+- **Satu dokumen pada satu waktu, sengaja.** Docling/OCR/Ollama lokal berebut CPU
   yang sama; memanggilnya paralel membuat keduanya lebih lambat, bukan lebih cepat.
   Antrian membuat perilaku itu terlihat (`queue_position`) alih-alih menyembunyikannya di
   balik lock. Perkiraan tunggu = `queue_position × ~250 detik`.
