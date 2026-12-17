@@ -98,6 +98,8 @@ class AppConfig(BaseModel):
     # Bila diisi, setiap callback membawa header `X-OpenADE-Signature: sha256=<hmac>` atas
     # body mentahnya, supaya n8n bisa menolak kiriman yang bukan dari service ini.
     CALLBACK_SECRET: str = os.getenv("CALLBACK_SECRET", "")
+    # Batas permintaan per menit per IP untuk /api/v1/* (selain health). 0 = mati.
+    RATE_LIMIT_PER_MINUTE: int = _env_int("RATE_LIMIT_PER_MINUTE", 60)
     # Lokasi basis data SQLite untuk menyimpan status & hasil job agar tahan restart.
     # Kosongkan untuk mode memori saja (perilaku lama).
     JOB_DB_PATH: str = os.getenv("JOB_DB_PATH", str(STORAGE_DIR / "jobs.db"))

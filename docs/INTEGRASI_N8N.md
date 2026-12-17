@@ -46,6 +46,11 @@ Bila `CALLBACK_SECRET` diisi, setiap callback membawa header
 `X-OpenADE-Signature: sha256=<hex>` = HMAC-SHA256 body mentah dengan kunci itu. Di n8n,
 hitung ulang di node Code atas body mentah dan tolak bila berbeda.
 
+Batas laju: `RATE_LIMIT_PER_MINUTE` (bawaan 60) permintaan per menit per IP untuk `/api/v1/*`
+selain health. Lewat dari itu dibalas **429** dengan header `Retry-After` (detik). Di n8n,
+aktifkan *Retry On Fail* pada node HTTP Request dan tunggu sesuai `Retry-After`. Polling tiap
+60 detik (Pilihan B di bawah) jauh di bawah batas ini.
+
 ### `POST /api/v1/jobs`: kirim dokumen
 
 `multipart/form-data`:

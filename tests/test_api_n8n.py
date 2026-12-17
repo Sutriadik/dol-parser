@@ -22,6 +22,7 @@ PDF = b"%PDF-1.4\n% dokumen uji\n"
 @pytest.fixture
 def client(monkeypatch):
     """Antrian dengan runner boneka; job selesai seketika tanpa memuat model apa pun."""
+    main._rate_buckets.clear()
     antrian = JobQueue(
         runner=lambda job: {
             "status": "success",
@@ -33,6 +34,7 @@ def client(monkeypatch):
     with TestClient(main.app) as c:
         antrian.start()
         yield c
+    main._rate_buckets.clear()
 
 
 def _kirim(client, nama="SPK.pdf", isi=PDF, **form):
@@ -57,6 +59,14 @@ def test_api_key_salah_ditolak_401(client, monkeypatch):
         files={"file": ("a.pdf", io.BytesIO(PDF), "application/pdf")},
         headers={"X-API-Key": "tebakan"},
     )
+    assert r.status_code == 401
+
+
+def test_api_key_berkarakter_non_ascii_ditolak_401_bukan_500(client, monkeypatch):
+    # hmac.compare_digest menolak str non-ASCII dengan TypeError; header bebas dikirim
+    # siapa pun, jadi tebakan asal tidak boleh membuat server galat 500.
+    monkeypatch.setattr(config, "API_KEY", "rahasia")
+    r = client.get("/api/v1/info", headers={"X-API-Key": "kunci-é".encode("latin-1")})
     assert r.status_code == 401
 
 
@@ -376,3 +386,59 @@ def test_unggahan_dihapus_setelah_parse_berhasil(monkeypatch):
         r = c.post("/api/v1/parse", files={"file": ("SPK.pdf", io.BytesIO(PDF), "application/pdf")})
     assert r.status_code == 200 and r.json() == {"markdown": "isi"}
     assert tersimpan and not tersimpan[0].exists()
+
+
+# hardening SSRF, rate limit, dan security headers
+@pytest.mark.parametrize("url", ["http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/hook"])
+def test_callback_metadata_link_local_selalu_ditolak(client, monkeypatch, url):
+    """Alamat link-local/metadata cloud diblokir bahkan di mode development."""
+    monkeypatch.setattr(config, "ENV", "development")
+    monkeypatch.setattr(config, "CALLBACK_ALLOWED_HOSTS", "")
+    r = _kirim(client, callback_url=url)
+    assert r.status_code == 400
+    assert "diblokir" in r.json()["detail"]
+
+
+def test_callback_tidak_mengikuti_redirect(monkeypatch):
+    """Mencegah bypass SSRF lewat HTTP 302 ke host di luar CALLBACK_ALLOWED_HOSTS."""
+    opsi = {}
+
+    class KlienBoneka:
+        def __init__(self, **kw):
+            opsi.update(kw)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def post(self, _url, **_kw):
+            class R:
+                status_code = 200
+
+            return R()
+
+    monkeypatch.setattr(main.httpx, "Client", KlienBoneka)
+    assert main._notify_callback(_job(callback_url="http://n8n/h")) == "200"
+    assert opsi.get("follow_redirects") is False
+
+
+def test_rate_limit_menolak_429_dan_mengecualikan_health(client, monkeypatch):
+    """Permintaan berlebih pada /api/v1/* ditolak 429; /health tetap bebas untuk probe."""
+    monkeypatch.setattr(config, "RATE_LIMIT_PER_MINUTE", 2)
+    assert client.get("/api/v1/jobs").status_code == 200
+    assert client.get("/api/v1/jobs").status_code == 200
+    terblokir = client.get("/api/v1/jobs")
+    assert terblokir.status_code == 429
+    assert "Retry-After" in terblokir.headers
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/health").status_code == 200
+
+
+def test_header_keamanan_dan_no_store_terpasang(client):
+    r = client.get("/api/v1/jobs")
+    assert r.headers.get("X-Content-Type-Options") == "nosniff"
+    assert r.headers.get("X-Frame-Options") == "DENY"
+    assert r.headers.get("Referrer-Policy") == "no-referrer"
+    assert r.headers.get("Cache-Control") == "no-store"

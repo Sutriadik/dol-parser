@@ -1,19 +1,22 @@
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import shutil
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -110,6 +113,43 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-API-Key"],
 )
 
+# Rate limiter sliding-window sederhana per IP (tanpa dependensi eksternal).
+# Melindungi endpoint berat (/api/v1/*) dari flood/brute-force; probe health dikecualikan.
+_rate_buckets: dict[str, deque[float]] = {}
+_rate_lock = threading.Lock()
+_RATE_LIMIT_EXEMPT = {"/", "/health", "/api/v1/health", "/docs", "/openapi.json", "/redoc"}
+
+
+@app.middleware("http")
+async def _keamanan_dan_rate_limit(request: Request, call_next):
+    path = request.url.path
+    batas = config.RATE_LIMIT_PER_MINUTE
+    if batas > 0 and path.startswith("/api/v1/") and path not in _RATE_LIMIT_EXEMPT:
+        klien_ip = request.client.host if request.client else "unknown"
+        sekarang = time.monotonic()
+        jendela = 60.0
+        with _rate_lock:
+            antrean = _rate_buckets.setdefault(klien_ip, deque())
+            while antrean and sekarang - antrean[0] >= jendela:
+                antrean.popleft()
+            if len(antrean) >= batas:
+                tunggu = max(1, int(jendela - (sekarang - antrean[0])) + 1)
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Terlalu banyak permintaan. Coba lagi sebentar lagi."},
+                    headers={"Retry-After": str(tunggu)},
+                )
+            antrean.append(sekarang)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if path.startswith("/api/v1/"):
+        # Hasil ekstraksi memuat data kontrak/SPH sensitif; jangan disimpan di cache proxy.
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 @app.exception_handler(DokumenTidakDidukung)
 def _dokumen_tidak_didukung(_request, e: DokumenTidakDidukung) -> JSONResponse:
@@ -128,7 +168,8 @@ def require_api_key(x_api_key: str = Header(None, alias="X-API-Key")) -> None:
     """
     if not config.API_KEY:
         return
-    if x_api_key != config.API_KEY:
+    # Dibandingkan sebagai byte: compare_digest menolak str non-ASCII dengan TypeError (500).
+    if not x_api_key or not hmac.compare_digest(x_api_key.encode(), config.API_KEY.encode()):
         raise HTTPException(status_code=401, detail="X-API-Key tidak valid atau tidak dikirim.")
 
 
@@ -154,6 +195,17 @@ def _cek_callback_url(url: str | None) -> None:
         raise HTTPException(
             status_code=400, detail="callback_url harus URL http(s) lengkap dengan host."
         )
+    host = bagian.hostname.lower()
+    # Selalu tolak alamat link-local / cloud metadata (mis. 169.254.169.254), juga di dev.
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_unspecified:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Host callback '{bagian.hostname}' diblokir (alamat link-local/metadata).",
+            )
+    except ValueError:
+        pass
     izin = config.callback_hosts()
     if not izin:
         if config.is_production:
@@ -162,7 +214,7 @@ def _cek_callback_url(url: str | None) -> None:
                 detail="callback_url ditolak: CALLBACK_ALLOWED_HOSTS belum diisi di production.",
             )
         return
-    if bagian.hostname.lower() not in izin:
+    if host not in izin:
         raise HTTPException(
             status_code=400,
             detail=f"Host callback '{bagian.hostname}' tidak ada di CALLBACK_ALLOWED_HOSTS.",
@@ -550,7 +602,8 @@ def _notify_callback(job: Job) -> str:
     if config.CALLBACK_SECRET:
         tanda = hmac.new(config.CALLBACK_SECRET.encode(), isi, hashlib.sha256).hexdigest()
         headers["X-OpenADE-Signature"] = f"sha256={tanda}"
-    with httpx.Client(timeout=config.CALLBACK_TIMEOUT) as client:
+    # follow_redirects=False: mencegah bypass SSRF lewat HTTP 302 ke host di luar allowlist.
+    with httpx.Client(timeout=config.CALLBACK_TIMEOUT, follow_redirects=False) as client:
         resp = client.post(job.callback_url, content=isi, headers=headers)
         return f"{resp.status_code}"
 
