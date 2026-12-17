@@ -20,7 +20,7 @@ from app.extractors.deterministic.numbers import (
 from app.parsers.table_extractor import is_markdown_table_separator, parse_markdown_table_row
 from app.schemas.evidence import Severity, ValidationIssue, ValidationReport
 
-RULE_VERSION = "rules-2026.11.1"
+RULE_VERSION = "rules-2026.12.1"
 # Toleransi absolut untuk selisih pembulatan PPN/harga satuan. Toleransi relatif (0.5%) sempat
 # dicoba tapi meloloskan terbilang yang salah ~Rp824 ribu pada nilai kontrak Rp174 juta.
 ROUNDING_TOLERANCE = 1000.0
@@ -625,6 +625,60 @@ def note_penandatangan(
     return c.report()
 
 
+# Di antara simbol dan kata satuannya hanya boleh ada kata bilangan ("1% (satu permil)").
+# Tanpa batas ini "PPN 11% dan denda satu permil" ikut ditandai padahal keduanya benar.
+_KATA_BILANGAN = (
+    r"(?:nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|"
+    r"seratus|setengah|seperempat|belas|puluh|ratus|koma|se)"
+)
+_SIMBOL_LAWAN_KATA = re.compile(
+    rf"(\d+(?:[.,]\d+)?)\s*(%o(?![a-z])|%|‰|o/oo)\s*\(?\s*((?:{_KATA_BILANGAN}\s*)+)"
+    r"(per\s*mill?|permil|per\s*seribu|persen|per\s*seratus)\b",
+    re.I,
+)
+
+
+def _teks_per_field(value: Any, path: str = ""):
+    if isinstance(value, dict):
+        for key, isi in value.items():
+            yield from _teks_per_field(isi, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for i, isi in enumerate(value):
+            yield from _teks_per_field(isi, f"{path}[{i}]")
+    elif isinstance(value, str):
+        yield path, value
+
+
+def _check_permil_persen(c: _Checker, data: dict[str, Any]) -> None:
+    """
+    Simbol satuan harus cocok dengan kata satuan yang menyertainya.
+
+    Kasus nyata (nota pesanan pindai, Des 2026): OCR membaca '1‰ (satu permil)' sebagai
+    '1% (satu permil)', sehingga denda keterlambatan terbaca 10 kali lipat. Kata dalam
+    kurung tetap benar, jadi ketidakcocokan itulah tandanya. OCR juga sering mengeluarkan ‰
+    sebagai '%o'; itu dihitung simbol permil. Nilai tidak diubah: mesin tidak
+    tahu mana yang salah, simbolnya atau kata-katanya. Berlaku untuk setiap field teks di
+    semua jenis dokumen.
+    """
+    c.rule("satuan_permil_persen")
+    for field, teks in _teks_per_field(data):
+        for m in _SIMBOL_LAWAN_KATA.finditer(teks):
+            angka, simbol, kata = m.group(1), m.group(2), m.group(4).lower()
+            kata_permil = "mil" in kata or "seribu" in kata
+            if (simbol == "%") == kata_permil:
+                benar = f"{angka}‰" if kata_permil else f"{angka}%"
+                c.add(
+                    "satuan_permil_persen",
+                    Severity.WARNING,
+                    [field],
+                    f"'{angka}{simbol}' tidak cocok dengan kata satuannya ('{m.group(0)}'). "
+                    "OCR sering membaca ‰ (permil) sebagai %, padahal selisihnya 10 kali "
+                    "lipat. Cocokkan dengan PDF.",
+                    expected=benar,
+                    actual=f"{angka}{simbol}",
+                )
+
+
 _VALIDATORS: dict[str, Callable[[dict[str, Any]], ValidationReport]] = {
     "contract": validate_contract,
     "sph": validate_sph,
@@ -633,4 +687,10 @@ _VALIDATORS: dict[str, Callable[[dict[str, Any]], ValidationReport]] = {
 
 def validate_extraction(doc_type: str, data: dict[str, Any]) -> ValidationReport:
     validator = _VALIDATORS.get(doc_type, validate_contract)
-    return validator(data)
+    report = validator(data)
+    # Aturan lintas jenis dokumen dijalankan di sini, bukan di tiap validator, supaya jenis
+    # dokumen yang ditambah nanti ikut terperiksa tanpa perlu diingat.
+    c = _Checker()
+    c.issues, c.checked = list(report.issues), list(report.checked_rules)
+    _check_permil_persen(c, data)
+    return c.report()

@@ -802,6 +802,70 @@ def test_validasi_total_melaporkan_selisih_yang_dulu_ditutupi():
     assert temuan, "selisih total tidak dilaporkan"
 
 
+def _temuan_permil(doc_type, data):
+    from app.validation.rules import validate_extraction
+
+    hasil = validate_extraction(doc_type, data)
+    assert "satuan_permil_persen" in hasil.checked_rules
+    return [i for i in hasil.issues if i.rule == "satuan_permil_persen"]
+
+
+def test_persen_dengan_kata_permil_ditandai():
+    """
+    Kasus nyata (nota pesanan pindai, Des 2026): OCR membaca '1‰ (satu permil)' sebagai
+    '1% (satu permil)'. Denda terbaca 10 kali lipat, dan tidak ada aturan yang menandainya.
+    """
+    temuan = _temuan_permil(
+        "contract",
+        {
+            "Persentase Sanksi/Penalti": "1% (satu permil) dari sisa harga kontrak untuk "
+            "setiap hari keterlambatan, maksimal 5% (lima persen)"
+        },
+    )
+    assert [t.fields for t in temuan] == [["Persentase Sanksi/Penalti"]]
+    assert temuan[0].actual == "1%"
+    assert temuan[0].expected == "1‰"
+
+
+def test_permil_dengan_kata_persen_ditandai():
+    temuan = _temuan_permil("contract", {"Persentase Sanksi/Penalti": "2‰ (dua persen)"})
+    assert len(temuan) == 1
+    assert temuan[0].expected == "2%"
+
+
+@pytest.mark.parametrize(
+    "teks",
+    [
+        "1‰ (satu permil) per hari, maksimal 5% (lima persen)",
+        "denda 1 o/oo (satu per mil) per hari",
+        "denda 1%o (satu permil) per hari",
+        "setengah permil per hari",
+        "PPN 11% dan denda satu permil per hari",
+        "0,5% (nol koma lima persen)",
+    ],
+)
+def test_satuan_yang_konsisten_tidak_ditandai(teks):
+    assert _temuan_permil("contract", {"Persentase Sanksi/Penalti": teks}) == []
+
+
+def test_aturan_permil_berlaku_di_semua_field_dan_jenis_dokumen():
+    """Salah baca ‰ tidak hanya terjadi di field sanksi: periksa setiap teks, di SPH juga."""
+    temuan = _temuan_permil(
+        "sph",
+        {
+            "Syarat dan Ketentuan": ["Harga netto", "Denda 1% (satu per mil) per hari"],
+            "Vendor": {"Nama Vendor": "PT Contoh"},
+        },
+    )
+    assert [t.fields for t in temuan] == [["Syarat dan Ketentuan[1]"]]
+
+    temuan = _temuan_permil(
+        "contract",
+        {"Klausul Jaminan": {"Nomor Pasal": "9", "Uraian Jaminan": "denda 3% (tiga permil)"}},
+    )
+    assert [t.fields for t in temuan] == [["Klausul Jaminan.Uraian Jaminan"]]
+
+
 @pytest.mark.skipif(
     importlib.util.find_spec("docling") is None,
     reason="docling tidak terpasang (dilewati di CI ringan)",
