@@ -46,6 +46,8 @@ htmlcov/
 # dipindahkan antar-mesin lewat buildAParser-data.zip, bukan lewat git.
 sample_pdfs/
 storage/outputs/
+# Basis data SQLite riwayat job memuat hasil ekstraksi dokumen -- data klien.
+storage/jobs.db*
 # Inventaris proyek memuat nama klien & nama berkas kontrak -- data klien.
 storage/data_project_*.json
 storage/uploads/

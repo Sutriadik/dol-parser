@@ -27,14 +27,17 @@ paralel di satu mesin -- mereka berebut CPU yang sama dan justru saling memperla
 membuat perilaku itu eksplisit dan terukur (`queue_position`), bukan tersembunyi di balik lock
 yang membuat n8n menunggu tanpa tahu sedang menunggu apa.
 
-**Batas yang diketahui.** Status job disimpan di memori proses. Restart uvicorn = job yang
-sedang berjalan hilang. Untuk satu instance dengan satu worker ini memadai; bila nanti perlu
-tahan-restart, penggantinya adalah Redis + RQ/Celery, bukan menambal dict ini.
+**Ketahanan restart.** Bila `db_path` diisi (default: `storage/jobs.db`), setiap perubahan
+status dan hasil job disimpan ke SQLite (mode WAL). Saat server restart, riwayat `done`/`failed`
+dimuat kembali sehingga n8n tetap bisa mengambil hasilnya; job yang sedang `queued`/`running`
+saat proses mati ditandai `failed` secara eksplisit agar tidak hilang diam-diam.
 """
 
 from __future__ import annotations
 
+import json
 import queue
+import sqlite3
 import threading
 import time
 import traceback
@@ -104,6 +107,7 @@ class JobQueue:
         runner: Callable[[Job], dict[str, Any]],
         notifier: Callable[[Job], str] | None = None,
         max_history: int = 200,
+        db_path: Path | str | None = None,
     ):
         self._runner = runner
         self._notifier = notifier
@@ -113,6 +117,171 @@ class JobQueue:
         self._q: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
+        self._db: sqlite3.Connection | None = None
+        if db_path:
+            self._init_db(Path(db_path))
+
+    # persistensi SQLite (opsional)
+    def _init_db(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS jobs (
+                job_id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                doc_type TEXT NOT NULL,
+                ocr TEXT,
+                max_pages INTEGER,
+                callback_url TEXT,
+                source_path TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                duration_s REAL,
+                result_json TEXT,
+                error TEXT,
+                callback_status TEXT,
+                push_to_nocodb INTEGER NOT NULL DEFAULT 0,
+                nocodb_push TEXT
+            )
+            """
+        )
+        conn.commit()
+        self._db = conn
+        self._load_from_db()
+
+    def _load_from_db(self) -> None:
+        assert self._db is not None
+        rows = self._db.execute(
+            """
+            SELECT job_id, document_id, filename, doc_type, ocr, max_pages, callback_url,
+                   source_path, status, created_at, started_at, finished_at, duration_s,
+                   result_json, error, callback_status, push_to_nocodb, nocodb_push
+            FROM jobs
+            ORDER BY rowid DESC
+            LIMIT ?
+            """,
+            (self._max_history,),
+        ).fetchall()
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        terputus = 0
+        for row in reversed(rows):
+            (
+                job_id,
+                document_id,
+                filename,
+                doc_type,
+                ocr,
+                max_pages,
+                callback_url,
+                source_path,
+                status,
+                created_at,
+                started_at,
+                finished_at,
+                duration_s,
+                result_json,
+                error,
+                callback_status,
+                push_to_nocodb,
+                nocodb_push,
+            ) = row
+            job = Job(
+                job_id=job_id,
+                document_id=document_id,
+                filename=filename,
+                doc_type=doc_type,
+                ocr=ocr,
+                max_pages=max_pages,
+                callback_url=callback_url,
+                source_path=Path(source_path),
+                status=status,
+                created_at=created_at,
+                started_at=started_at,
+                finished_at=finished_at,
+                duration_s=duration_s,
+                result=json.loads(result_json) if result_json else None,
+                error=error,
+                callback_status=callback_status,
+                push_to_nocodb=bool(push_to_nocodb),
+                nocodb_push=nocodb_push,
+            )
+            if job.status in (QUEUED, RUNNING):
+                # Berkas unggahan sementara dibersihkan saat restart; tandai eksplisit gagal.
+                job.status = FAILED
+                job.error = "Terputus oleh restart server sebelum selesai. Kirim ulang dokumen."
+                job.finished_at = now
+                self._persist_locked(job)
+                terputus += 1
+            self._jobs[job.job_id] = job
+            self._order.append(job.job_id)
+        if terputus:
+            logger.warning(f"{terputus} job yang belum selesai saat restart ditandai gagal.")
+
+    def _persist_locked(self, job: Job) -> None:
+        if self._db is None:
+            return
+        result_json = (
+            json.dumps(job.result, ensure_ascii=False, default=str)
+            if job.result is not None
+            else None
+        )
+        self._db.execute(
+            """
+            INSERT INTO jobs (
+                job_id, document_id, filename, doc_type, ocr, max_pages, callback_url,
+                source_path, status, created_at, started_at, finished_at, duration_s,
+                result_json, error, callback_status, push_to_nocodb, nocodb_push
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(job_id) DO UPDATE SET
+                document_id=excluded.document_id,
+                status=excluded.status,
+                started_at=excluded.started_at,
+                finished_at=excluded.finished_at,
+                duration_s=excluded.duration_s,
+                result_json=excluded.result_json,
+                error=excluded.error,
+                callback_status=excluded.callback_status,
+                nocodb_push=excluded.nocodb_push
+            """,
+            (
+                job.job_id,
+                job.document_id,
+                job.filename,
+                job.doc_type,
+                job.ocr,
+                job.max_pages,
+                job.callback_url,
+                str(job.source_path),
+                job.status,
+                job.created_at,
+                job.started_at,
+                job.finished_at,
+                job.duration_s,
+                result_json,
+                job.error,
+                job.callback_status,
+                int(job.push_to_nocodb),
+                job.nocodb_push,
+            ),
+        )
+        self._db.commit()
+
+    def _delete_db_locked(self, job_id: str) -> None:
+        if self._db is None:
+            return
+        self._db.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+        self._db.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
 
     # siklus hidup
     def start(self) -> None:
@@ -126,6 +295,7 @@ class JobQueue:
         with self._lock:
             self._jobs[job.job_id] = job
             self._order.append(job.job_id)
+            self._persist_locked(job)
             self._evict_locked()
         self._q.put(job.job_id)
         logger.info(f"Job {job.job_id} masuk antrian ({job.filename}, doc {job.document_id})")
@@ -171,6 +341,7 @@ class JobQueue:
                 if job is None or job.status in (DONE, FAILED):
                     self._order.pop(idx)
                     self._jobs.pop(jid, None)
+                    self._delete_db_locked(jid)
                     break
             else:
                 return  # semua masih antre/berjalan, jangan buang apa pun
@@ -183,25 +354,35 @@ class JobQueue:
                 self._q.task_done()
                 continue
             t0 = time.time()
-            job.status = RUNNING
-            job.started_at = datetime.now(UTC).isoformat(timespec="seconds")
+            with self._lock:
+                job.status = RUNNING
+                job.started_at = datetime.now(UTC).isoformat(timespec="seconds")
+                self._persist_locked(job)
             try:
-                job.result = self._runner(job)
-                job.status = DONE
+                hasil = self._runner(job)
+                with self._lock:
+                    job.result = hasil
+                    job.status = DONE
             except Exception as e:
                 # Satu job gagal tidak boleh mematikan worker: job berikutnya harus tetap jalan.
-                job.status = FAILED
-                job.error = f"{type(e).__name__}: {e}"
+                with self._lock:
+                    job.status = FAILED
+                    job.error = f"{type(e).__name__}: {e}"
                 logger.error(f"Job {job.job_id} gagal: {job.error}\n{traceback.format_exc()}")
             finally:
-                job.finished_at = datetime.now(UTC).isoformat(timespec="seconds")
-                job.duration_s = round(time.time() - t0, 2)
+                with self._lock:
+                    job.finished_at = datetime.now(UTC).isoformat(timespec="seconds")
+                    job.duration_s = round(time.time() - t0, 2)
+                    self._persist_locked(job)
                 if job.callback_url and self._notifier:
                     try:
-                        job.callback_status = self._notifier(job)
+                        status_cb = self._notifier(job)
                     except Exception as e:
-                        job.callback_status = f"gagal: {type(e).__name__}: {e}"
+                        status_cb = f"gagal: {type(e).__name__}: {e}"
                         logger.error(f"Callback job {job.job_id} gagal: {e}")
+                    with self._lock:
+                        job.callback_status = status_cb
+                        self._persist_locked(job)
                 self._q.task_done()
                 logger.info(f"Job {job.job_id} {job.status} dalam {job.duration_s}s")
 

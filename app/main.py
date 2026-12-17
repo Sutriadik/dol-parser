@@ -555,7 +555,11 @@ def _notify_callback(job: Job) -> str:
         return f"{resp.status_code}"
 
 
-job_queue = JobQueue(runner=_run_job, notifier=_notify_callback)
+job_queue = JobQueue(
+    runner=_run_job,
+    notifier=_notify_callback,
+    db_path=Path(config.JOB_DB_PATH) if config.JOB_DB_PATH else None,
+)
 
 
 @app.post(

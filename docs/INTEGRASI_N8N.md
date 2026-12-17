@@ -266,9 +266,10 @@ riwayat git dol-parser, commit `034fb47`, berkas `app/companion/generator.py`.
   yang sama; memanggilnya paralel membuat keduanya lebih lambat, bukan lebih cepat.
   Antrian membuat perilaku itu terlihat (`queue_position`) alih-alih menyembunyikannya di
   balik lock. Perkiraan tunggu = `queue_position × ~250 detik`.
-- **Status job disimpan di memori proses.** Restart uvicorn menghilangkan job yang sedang
-  berjalan. Untuk satu instance ini memadai; penggantinya nanti Redis + RQ/Celery, bukan
-  menambal `JobQueue`.
+- **Status job disimpan di SQLite** (`JOB_DB_PATH`, bawaan `storage/jobs.db`; kosongkan untuk
+  memori saja). Setelah restart, job `done`/`failed` dan hasilnya masih bisa diambil. Job yang
+  sedang `queued`/`running` saat server mati ditandai `failed` dengan pesan "Terputus oleh
+  restart server"; kirim ulang dokumennya. Riwayat dibatasi 200 job terakhir.
 - **Callback dikirim sekali, tanpa retry.** Kalau n8n sedang restart, callback gagal tetapi
   job tetap `done` dan hasilnya masih bisa diambil lewat `GET /api/v1/jobs/{id}`, jadi
   kerja 3-5 menit tidak terbuang. Alur n8n sebaiknya punya jadwal yang memeriksa

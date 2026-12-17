@@ -179,3 +179,39 @@ def test_job_antre_tidak_pernah_dibuang_oleh_eviction(tmp_path):
     assert all(q.get(j.job_id) is not None for j in jobs), "job yang belum selesai terbuang"
     tahan.set()
     assert _wait(lambda: all(j.status == DONE for j in jobs), timeout=10)
+
+
+# persistensi SQLite (tahan restart)
+def test_riwayat_dan_hasil_job_bertahan_setelah_restart(tmp_path):
+    """Setelah restart proses, n8n tetap bisa mengambil hasil job yang sudah selesai."""
+    db = tmp_path / "jobs.db"
+    q1 = JobQueue(runner=lambda job: {"status": "success", "doc": job.document_id}, db_path=db)
+    q1.start()
+    job = q1.submit(_job(tmp_path, "SPK.pdf", document_id="doc-persist"))
+    assert _wait(lambda: job.status == DONE)
+    q1.close()
+
+    q2 = JobQueue(runner=lambda _job: {}, db_path=db)
+    pulih = q2.get(job.job_id)
+    assert pulih is not None
+    assert pulih.status == DONE
+    assert pulih.result == {"status": "success", "doc": "doc-persist"}
+    assert [j.job_id for j in q2.find_by_document("doc-persist")] == [job.job_id]
+    q2.close()
+
+
+def test_job_terputus_restart_ditandai_gagal(tmp_path):
+    """Job yang masih queued/running saat server mati tidak hilang diam-diam, melainkan failed."""
+    db = tmp_path / "jobs.db"
+    q1 = JobQueue(runner=lambda _job: {}, db_path=db)
+    # Submit tanpa q1.start() untuk mensimulasikan proses mati sebelum worker sempat menyelesaikan.
+    job = q1.submit(_job(tmp_path, "terputus.pdf", document_id="doc-mati"))
+    q1.close()
+
+    q2 = JobQueue(runner=lambda _job: {}, db_path=db)
+    pulih = q2.get(job.job_id)
+    assert pulih is not None
+    assert pulih.status == FAILED
+    assert pulih.error and "restart" in pulih.error.lower()
+    assert pulih.finished_at is not None
+    q2.close()
