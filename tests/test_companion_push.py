@@ -809,3 +809,74 @@ def test_tampilan_saran_tautan_untuk_pm():
         "sph_item.suggestion_reason",
     ):
         assert kol[col]["show"] is True
+
+
+# --apply-labels untuk NocoDB di atas sumber data eksternal PostgreSQL (keputusan 4a)
+def test_terapkan_label_eksternal_mengubah_judul_tanpa_mengubah_nama_fisik():
+    from dol_schema import to_nocodb_fields
+    from scripts import nocodb_setup as ns
+
+    spec = to_nocodb_fields()["tables"]
+    patches = []
+
+    class _Resp:
+        def __init__(self, data):
+            self._data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._data
+
+    class _Client:
+        def get(self, url, **_kw):
+            if url.endswith("/tables"):
+                return _Resp(
+                    {
+                        "list": [
+                            {"id": "t_contract", "table_name": "contract", "title": "contract"},
+                            {"id": "t_lain", "table_name": "tabel_asing", "title": "tabel_asing"},
+                        ]
+                    }
+                )
+            if url.endswith("/tables/t_contract"):
+                return _Resp(
+                    {
+                        "columns": [
+                            {
+                                "id": "c_no",
+                                "column_name": "contract_number",
+                                "title": "contract_number",
+                                "uidt": "SingleLineText",
+                            },
+                            {
+                                "id": "c_id",
+                                "column_name": "id",
+                                "title": "id",
+                                "uidt": "ID",
+                            },
+                        ]
+                    }
+                )
+            raise AssertionError(f"URL tak terduga: {url}")
+
+        def patch(self, url, json=None, **_kw):
+            patches.append((url, json))
+            return _Resp({})
+
+    # Mode dry-run tidak mengirim PATCH apa pun.
+    dry = ns.terapkan_label_eksternal(_Client(), "http://noco", "b1", spec, dry_run=True)
+    assert dry["tabel_diubah"] == 1
+    assert dry["kolom_diubah"] == 1
+    assert patches == []
+
+    # Mode nyata mengubah judul tabel & kolom, tetap mempertahankan column_name PostgreSQL.
+    hasil = ns.terapkan_label_eksternal(_Client(), "http://noco", "b1", spec, dry_run=False)
+    assert hasil["tabel_diubah"] == 1
+    assert hasil["kolom_diubah"] == 1
+    assert hasil["pairs"] == ["contract:t_contract"]
+    assert patches[0] == ("http://noco/api/v2/meta/tables/t_contract", {"title": "Kontrak"})
+    assert patches[1][0] == "http://noco/api/v2/meta/columns/c_no"
+    assert patches[1][1]["column_name"] == "contract_number"
+    assert patches[1][1]["title"] == "Nomor Kontrak"

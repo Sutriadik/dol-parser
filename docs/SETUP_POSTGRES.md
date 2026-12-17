@@ -49,13 +49,14 @@ tersedia di NocoDB Community Edition (`catatan-nocodb/nocodb-edisi-harga-batasan
    teknis (`contract_number`), padahal pusher dan PM memakai judul (`Nomor Kontrak`). Jalankan:
 
    ```bash
-   python scripts/nocodb_setup.py --compare-schema     # melihat selisih judul
-   make buat-tampilan                                   # Beranda PM, Antrean PM, grid verifikasi
+   python scripts/nocodb_setup.py --apply-labels "Nama Base" --dry-run  # pratinjau dulu
+   python scripts/nocodb_setup.py --apply-labels "Nama Base"            # terapkan judul + cetak NOCODB_TABLE_IDS
+   python scripts/nocodb_setup.py --compare-schema                      # pastikan tidak ada selisih
+   make buat-tampilan                                                   # Beranda PM, Antrean PM, grid verifikasi
    ```
 
-   **Belum ada:** sub-perintah yang mengganti judul kolom sumber eksternal secara massal dari
-   `nocodb_fields.json` (`--apply-labels`). Sampai ada, judul diubah lewat API meta atau UI
-   satu kali per base. Ini pekerjaan berikutnya di `scripts/nocodb_setup.py`.
+   `--apply-labels` hanya mengubah judul tampilan NocoDB (`title` & `description`), tanpa
+   mengubah nama fisik tabel/kolom di PostgreSQL, dan aman diulang.
 
 5. **Arahkan pusher.** `.env`: `NOCODB_URL`, `NOCODB_API_TOKEN`, `NOCODB_BASE_ID`,
    `NOCODB_TABLE_IDS` dari `python scripts/nocodb_setup.py --list-tables`. Pusher tetap

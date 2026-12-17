@@ -20,6 +20,11 @@ penyiapan & uji sambungan NocoDB untuk skema dol-schema.
     python scripts/nocodb_setup.py --compare-schema
         Cocokkan tabel di NocoDB dengan dol-schema, kolom per kolom (judul, tipe, pilihan).
 
+    python scripts/nocodb_setup.py --apply-labels ["DOL Schema 2026.12.1"] [--dry-run]
+        Untuk NocoDB di atas sumber data eksternal PostgreSQL (keputusan 4a): terapkan
+        judul tabel & kolom bahasa Indonesia dari dol-schema tanpa mengubah nama fisik
+        tabel/kolom di PostgreSQL. Aman diulang.
+
 Mengirim payload: python scripts/companion.py --push FILE.companion.json
 Env yang dibaca: NOCODB_URL, NOCODB_API_TOKEN, NOCODB_TABLE_IDS
 (app/config.py tidak memuat .env sendiri: jalankan `set -a; . ./.env; set +a` dulu).
@@ -105,8 +110,14 @@ def cmd_list_tables() -> int:
                     f"{base_url}/api/v2/meta/bases/{base['id']}/tables", headers=_headers()
                 )
                 r.raise_for_status()
+                spec_tables = to_nocodb_fields()["tables"]
                 for t in r.json().get("list", []):
-                    name = table_name_for_title(t.get("title"))
+                    raw_name = t.get("table_name")
+                    name = (
+                        raw_name
+                        if raw_name in spec_tables
+                        else table_name_for_title(t.get("title"))
+                    )
                     tanda = f"OK {name}" if name else "  "
                     print(f"   {tanda:26} {t.get('title'):24} {t.get('id')}")
                     if name:
@@ -1231,6 +1242,106 @@ def cmd_create_views(title: str) -> int:
     return 0
 
 
+def terapkan_label_eksternal(
+    client: httpx.Client,
+    base_url: str,
+    base_id: str,
+    spec: dict,
+    *,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """
+    Terapkan judul tabel & kolom bahasa Indonesia dari `dol-schema` pada base NocoDB yang
+    tersambung ke sumber data eksternal PostgreSQL (keputusan 4a, `docs/SETUP_POSTGRES.md`).
+
+    Hanya mengubah metadata tampilan NocoDB (`title`, `description`); nama fisik tabel dan
+    kolom di PostgreSQL (`table_name`, `column_name`) tidak disentuh. Aman diulang.
+    """
+    r = client.get(f"{base_url}/api/v2/meta/bases/{base_id}/tables", headers=_headers())
+    r.raise_for_status()
+    ringkas = {"tabel_diubah": 0, "kolom_diubah": 0, "dilewati": 0, "pairs": []}
+    for t in r.json().get("list", []):
+        raw_name = t.get("table_name")
+        name = raw_name if raw_name in spec else table_name_for_title(t.get("title"))
+        if not name or name not in spec:
+            continue
+        tid = t["id"]
+        ringkas["pairs"].append(f"{name}:{tid}")
+        target_tabel = spec[name]["title"]
+        if t.get("title") != target_tabel:
+            aksi = "DRY-RUN" if dry_run else "UBAH"
+            print(f"   [{aksi}] tabel {name}: '{t.get('title')}' -> '{target_tabel}'")
+            if not dry_run:
+                client.patch(
+                    f"{base_url}/api/v2/meta/tables/{tid}",
+                    headers=_headers(),
+                    json={"title": target_tabel},
+                ).raise_for_status()
+            ringkas["tabel_diubah"] += 1
+        else:
+            ringkas["dilewati"] += 1
+
+        spec_kolom = {f["column_name"]: f for f in spec[name]["columns"]}
+        for col in _kolom(client, base_url, tid).values():
+            cname = col.get("column_name")
+            if not cname or cname not in spec_kolom:
+                continue
+            f = spec_kolom[cname]
+            perlu_judul = col.get("title") != f["title"]
+            perlu_desc = bool(f.get("description")) and col.get("description") != f["description"]
+            if not perlu_judul and not perlu_desc:
+                ringkas["dilewati"] += 1
+                continue
+            aksi = "DRY-RUN" if dry_run else "UBAH"
+            print(f"      [{aksi}] {name}.{cname}: '{col.get('title')}' -> '{f['title']}'")
+            if not dry_run:
+                ubah = {
+                    "title": f["title"],
+                    "column_name": cname,
+                    "uidt": col["uidt"],
+                }
+                if f.get("description"):
+                    ubah["description"] = f["description"]
+                client.patch(
+                    f"{base_url}/api/v2/meta/columns/{col['id']}",
+                    headers=_headers(),
+                    json=ubah,
+                ).raise_for_status()
+            ringkas["kolom_diubah"] += 1
+    return ringkas
+
+
+def cmd_apply_labels(title: str, *, dry_run: bool = False) -> int:
+    """Terapkan judul Indonesia pada sumber data eksternal PostgreSQL di base `title`."""
+    if not _require_token():
+        return 1
+    base_url = config.NOCODB_URL.rstrip("/")
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            r = client.get(f"{base_url}/api/v2/meta/bases", headers=_headers())
+            r.raise_for_status()
+            base = next((b for b in r.json().get("list", []) if b.get("title") == title), None)
+            if base is None:
+                print(f"GAGAL: Base '{title}' tidak ada di NocoDB.")
+                return 1
+            print(f"Base: {title}  (id={base['id']})")
+            hasil = terapkan_label_eksternal(
+                client, base_url, base["id"], to_nocodb_fields()["tables"], dry_run=dry_run
+            )
+    except httpx.HTTPError as e:
+        print(f"GAGAL: menerapkan label di {base_url}: {e}")
+        return 1
+    mode = " (dry-run, belum ada perubahan)" if dry_run else ""
+    print(
+        f"\nOK{mode}: {hasil['tabel_diubah']} tabel diubah, "
+        f"{hasil['kolom_diubah']} kolom diubah, {hasil['dilewati']} sudah sesuai."
+    )
+    if hasil["pairs"]:
+        print("\nSalin ke .env:\n")
+        print(f'NOCODB_TABLE_IDS="{",".join(hasil["pairs"])}"')
+    return 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1257,8 +1368,22 @@ def main() -> None:
         action="store_true",
         help="cocokkan tabel NocoDB dengan dol-schema, kolom per kolom",
     )
+    ap.add_argument(
+        "--apply-labels",
+        metavar="JUDUL",
+        nargs="?",
+        const=_judul_bawaan,
+        help="terapkan judul Indonesia ke sumber data eksternal PostgreSQL di base itu",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="khusus --apply-labels: tampilkan rencana perubahan tanpa mengirim PATCH",
+    )
     args = ap.parse_args()
 
+    if args.apply_labels:
+        sys.exit(cmd_apply_labels(args.apply_labels, dry_run=args.dry_run))
     if args.compare_schema:
         sys.exit(cmd_compare_schema())
     if args.create_views:
